@@ -67,6 +67,9 @@ LIST_PROBLEM_HOURS=24
 LIST_REASON_RE='^(moved|signature|layout|unreachable)$'
 # Touched when ArtCraft's list is read. The list changes when ArtCraft adds an app, and it is 644 KB, so it is
 # read once a day (a check runs every six hours for the versions), and at every check while it cannot be read.
+# The file is also what says that the cache holds a list ArtCraft signed: it is written only after such a
+# list went into the cache, and to have the list read again it is made old, never removed. Without it the
+# cache holds the list that comes with OmarCraft and nothing else (bundled_only).
 LIST_READ="$CACHE_DIR/catalog-list-read"
 LIST_MAX_AGE_MINUTES=1200       # 20 hours: the fourth six-hourly check after a read reads it again
 # What 0.5.8 to 0.6.7 wrote for a list that downloaded with no readable app. 0.5.8 wrote it at every check
@@ -809,19 +812,57 @@ catalog_age_seconds() {
 
 # The cache, ready to read: reconciled to the tools this version knows, and refreshed once, at once, when
 # an older version wrote it (see CATALOG_FORMAT). The retry backoff of a failed check is dropped with it.
+CACHE_TAKEOVER=0   # 1 while ensure_cache takes over a cache an older version wrote
 ensure_cache() {
   local format=""
   reconcile_cache
   [[ -f $CATALOG_FORMAT_FILE ]] && format=$(<"$CATALOG_FORMAT_FILE")
-  [[ $format == "$CATALOG_FORMAT" ]] && return 0
+  if [[ $format == "$CATALOG_FORMAT" ]]; then
+    (( CACHE_TAKEOVER )) || bundled_only
+    return 0
+  fi
+  CACHE_TAKEOVER=1
   touch -d '-2 days' "$CATALOG"
-  # ArtCraft's list is read again at that check, whenever it was last read; the marker of 0.5.8 to 0.6.7 goes.
-  rm -f "$REFRESH_FAILED" "$LIST_READ" "$LEGACY_PARSE_FAILED"
+  # The marker of 0.5.8 to 0.6.7 for an unreadable list goes.
+  rm -f "$REFRESH_FAILED" "$LEGACY_PARSE_FAILED"
   printf '%s\n' "$CATALOG_FORMAT" >"$CATALOG_FORMAT_FILE"
   # An update (a first run has no format yet, and records every app as seen on purpose: see reconcile_cache).
-  # After the new format is recorded, so what it reads (load_sync) does not come back here.
+  # After the new format is recorded, so what it reads (load_sync) does not come back here; and before the
+  # cache is brought back to the bundled list below, so an app it hid is forgotten while it is still listed.
   [[ -n $format ]] && forget_unshown_seen
+  # ArtCraft's list is read again at that check, whenever it was last read. A cache from before format 8
+  # (0.6.7 and earlier) never held a list ArtCraft signed, whatever it says.
+  if [[ $format =~ ^[0-9]{1,6}$ ]] && (( format >= 8 )); then
+    if [[ -f $LIST_READ ]]; then touch -d '-2 days' "$LIST_READ"; fi
+  else
+    rm -f "$LIST_READ"
+  fi
+  CACHE_TAKEOVER=0
+  bundled_only
   return 0
+}
+
+# Until a list with ArtCraft's signature has gone into this cache (LIST_READ says so), the cache holds the
+# list that comes with OmarCraft and nothing else: no app, name or colour that an earlier version read from
+# a list nobody signed (0.5.8 to 0.6.7 read theirs over https alone), or that 0.7.0 kept from one when its
+# own first read failed. So only a bundled app, or one a signed list named, ever reaches a package command
+# (the marketplace review of 0.7.0, omacom/omarchy-plugin-marketplace#17199). The versions the cache knew
+# are kept, and so is its age: this alone neither starts a check nor puts one off.
+bundled_only() {
+  local id name tagline group color inkl inkd version old tmp
+  [[ -f $LIST_READ || ! -s $CATALOG ]] && return 0
+  cmp -s <(cut -f1-4,6-8 "$CATALOG") <(builtin_rows) && return 0
+  old=$(cut -f1,5 "$CATALOG")
+  tmp=$(mktemp)
+  while IFS=$'\t' read -r id name tagline group color inkl inkd; do
+    version=$(awk -F'\t' -v id="$id" '$1 == id { print $2; exit }' <<<"$old")
+    [[ $version =~ $VERSION_RE ]] || version=""
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$tagline" "$group" "$version" "$color" "$inkl" "$inkd"
+  done < <(builtin_rows) >"$tmp"
+  touch -r "$CATALOG" "$tmp"
+  mv "$tmp" "$CATALOG"
+  AUR_LOADED=0
+  AUR_OF=()
 }
 
 # First run, no network: the built-in list without versions, so state can answer at once. A cache from
@@ -898,10 +939,13 @@ refresh() {
       record_list_problem "$LIST_REASON"
     fi
   fi
-  # Between two reads, and while the list cannot be read: the last list read, which is what the cache holds
-  # of ArtCraft's apps (0.7; until then a failed read brought the built-in list back, so an app known only
-  # from ArtCraft's list would have left the panel on a day its server was down).
-  [[ -n $upstream ]] || upstream=$(awk -F'\t' -v OFS='\t' '$4 != "extra" { print $1, $2, $3, $4, $6, $7, $8 }' "$CATALOG")
+  # Between two reads, and while the list cannot be read: the last list ArtCraft signed, which is what the
+  # cache holds of ArtCraft's apps once one was read (0.7; until then a failed read brought the built-in list
+  # back, so an app known only from ArtCraft's list would have left the panel on a day its server was down).
+  # Before any signed list was read: the list that comes with OmarCraft, never what the cache says (0.7.1).
+  if [[ -z $upstream && -f $LIST_READ ]]; then
+    upstream=$(awk -F'\t' -v OFS='\t' '$4 != "extra" { print $1, $2, $3, $4, $6, $7, $8 }' "$CATALOG")
+  fi
   [[ -n $upstream ]] || upstream="$BUILTIN_CATALOG"
   upstream+=$'\n'"$EXTRA_CATALOG"
 
@@ -1471,7 +1515,7 @@ state() {
 
 # One line on stderr while ArtCraft's list cannot be read, from the first failed check on (see LIST_PROBLEM).
 list_warning() {
-  local why
+  local why using
   load_list_problem
   case $PROBLEM in
     moved) why="its server answers with an error: has the list moved?" ;;
@@ -1480,7 +1524,8 @@ list_warning() {
     unreachable) why="its server does not answer" ;;
     *) return 0 ;;
   esac
-  printf "ArtCraft's app list could not be read since %s (%s): using the last list read.\n" "$PROBLEM_SINCE" "$why" >&2
+  if [[ -f $LIST_READ ]]; then using="the last list read"; else using="the list that comes with OmarCraft"; fi
+  printf "ArtCraft's app list could not be read since %s (%s): using %s.\n" "$PROBLEM_SINCE" "$why" "$using" >&2
 }
 
 list() {

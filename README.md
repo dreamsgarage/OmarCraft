@@ -124,8 +124,9 @@ update or it does not (the command line still shows versions, see below).
   or ArtCraft's list. When the list could not be read for a day of checks the line says why: *ArtCraft's app
   list has moved* (its server answers with an error), *ArtCraft's app list failed its signature check*,
   *Could not read ArtCraft's app list* (its layout changed) or *Could not reach ArtCraft's app list*. Until
-  it reads again the panel shows the last list it read, so a newer ArtCraft app may be missing; `omarcraft
-  list` says so from the first failed check, with its time.
+  it reads again the panel shows the last list it read with ArtCraft's signature, or the list that comes
+  with OmarCraft when it never read one, so a newer ArtCraft app may be missing; `omarcraft list` says so
+  from the first failed check, with its time.
 - **After an update**, one line: `✓ Updated PhotoCraft and WordCraft`, naming only the apps whose newer
   build is really installed now (an update that left the old version names nothing, and its badge stays).
   It goes on the next key, after a few seconds, or when the panel closes.
@@ -319,7 +320,8 @@ plus `$P remove-menu` before removing if you ran `setup-menu`, and the keybindin
   bounded timeouts; the package lists of the configured repos through `checkupdates`, into a private copy.
   The list is used only when ArtCraft's signature on it is good (Ed25519, checked with `openssl` against
   the key ArtCraft's launcher pins, which OmarCraft carries): an app in the list becomes a tile that installs
-  a package, so a list nobody signed is never read. Every part
+  a package, so a list nobody signed is never read, and an app is offered only when it comes with OmarCraft
+  or a signed list named it (what an earlier version read from an unsigned list is dropped). Every part
   has a deadline: the downloads 10 to 30 seconds, `checkupdates` 2 minutes in all (a slow mirror cannot
   hold it longer), a background check 5 minutes as a whole, and the panel ends any check still running
   after 5 minutes, so one stuck check never holds back the next. A failed check keeps the old list and

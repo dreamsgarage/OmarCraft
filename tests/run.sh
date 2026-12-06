@@ -221,8 +221,13 @@ STUB
   chmod +x "$TMP/bin/curl"
   rm -f "$TMP/list-rc" "$TMP/sig-rc" "$TMP/aur-rc"
 }
-# The next check reads ArtCraft's list, whenever it was last read (it is read once a day).
-list_due() { rm -f "$LIST_READ"; }
+# The next check reads ArtCraft's list, whenever it was last read (it is read once a day): its last read is
+# made old. The file stays: it is what says the cache holds a list ArtCraft signed (0.7.1).
+list_due() { if [[ -f $LIST_READ ]]; then touch -d '-2 days' "$LIST_READ"; fi; }
+# The cache holds a list ArtCraft signed, as a read of one leaves it: what an app that does not come with
+# OmarCraft needs to stay in it. never_signed: no such list was ever read (0.6.7 and earlier, a first run).
+signed_cache() { touch "$LIST_READ"; }
+never_signed() { rm -f "$LIST_READ"; }
 problem() { cut -f1 "$LIST_PROBLEM" 2>/dev/null; }
 
 passed=0
@@ -336,8 +341,25 @@ expect_true "a prune alone leaves a fresh cache fresh" "catalog_fresh"
 printf 'brushcraft	BrushCraft	Future Craft app	new	1.2.3-1	#111111	#222222	#333333
 ' >>"$CATALOG"
 touch "$CATALOG"
+# 0.7.1 (the marketplace review of 0.7.0, #17199): no list ArtCraft signed was ever read here, so nothing vouches
+# for that row. The cache is brought back to the list that comes with OmarCraft, and the app reaches no command.
+never_signed
 ensure_cache
-expect_true "an unknown upstream Craft app is kept, not pruned" "grep -q '^brushcraft' \"$CATALOG\""
+expect_true "0.7.1: without a signed list in the cache, an app OmarCraft does not come with is dropped" "! grep -q '^brushcraft' \"$CATALOG\""
+expect_eq "0.7.1: the cache is then the bundled list, row for row" "$(cut -f1-4,6-8 "$CATALOG")" "$(builtin_rows)"
+expect_true "0.7.1: that alone leaves a fresh cache fresh" "catalog_fresh"
+( known_id brushcraft ) 2>/dev/null && fail "0.7.1: and the app is unknown to every command" || ok "0.7.1: and the app is unknown to every command"
+awk -F'\t' -v OFS='\t' '$1 == "photocraft" { $2 = "Not PhotoCraft"; $6 = "#000000" } { print }' "$CATALOG" >"$CATALOG.t" && mv "$CATALOG.t" "$CATALOG"
+ensure_cache
+expect_eq "0.7.1: a name or a colour an unsigned list left goes back to the bundled one, the version stays" \
+  "$(awk -F'\t' '$1 == "photocraft" { print $2 "|" $5 "|" $6 }' "$CATALOG")" "PhotoCraft|$before_photo|#2f7bf5"
+# With a list ArtCraft signed in the cache, the app that list named stays.
+signed_cache
+printf 'brushcraft	BrushCraft	Future Craft app	new	1.2.3-1	#111111	#222222	#333333
+' >>"$CATALOG"
+touch "$CATALOG"
+ensure_cache
+expect_true "an unknown upstream Craft app is kept, not pruned (a list ArtCraft signed named it)" "grep -q '^brushcraft' \"$CATALOG\""
 grep -v '^brushcraft' "$CATALOG" >"$CATALOG.t" && mv "$CATALOG.t" "$CATALOG"; touch "$CATALOG"
 
 # Give the cache versions, as a successful refresh would. The three apps ArtCraft listed in 2026-12 have no
@@ -464,11 +486,16 @@ expect_eq "0.5.9: the hidden app is the list's last row (this test needs it ther
 expect_eq "0.5.9: seen finishes when the last app is hidden" "$?" "0"
 expect_true "0.5.9: an app nobody packaged is not recorded as seen" "! grep -qx unpackaged '$SEEN' && is_new unpackaged"
 cp "$SEEN" "$TMP/seen.before059"
+cp "$CATALOG" "$TMP/catalog.before059"
 printf 'unpackaged\nkolourpaint\n' >>"$SEEN"
 printf '6\n' >"$CATALOG_FORMAT_FILE"
 "$ROOT/bin/omarcraft" list >/dev/null 2>&1
 expect_eq "0.5.9: the update from an older format forgets the hidden app it had recorded, keeps the rest" \
   "$(grep -c -x -e unpackaged -e kolourpaint "$SEEN")|$(grep -cx photocraft "$SEEN")|$(grep -cx kolourpaint "$SEEN")|$(cat "$CATALOG_FORMAT_FILE")" "1|1|1|8"
+# 0.7.1: a cache 0.6.7 or earlier wrote never held a list ArtCraft signed, whatever it holds: the update
+# brings it back to the bundled list, after the forgetting above (which needs the hidden app still listed).
+expect_eq "0.7.1: the update from 0.6.7 or earlier drops an app only its unsigned list named, and no signed list is on record" \
+  "$(grep -c '^unpackaged' "$CATALOG")|$([[ -e $LIST_READ ]] && echo signed)|$(cut -f1-4,6-8 "$CATALOG" | cmp -s - <(builtin_rows) && echo bundled)" "0||bundled"
 printf 'unpackaged\n' >>"$SEEN"
 "$ROOT/bin/omarcraft" list >/dev/null 2>&1
 expect_eq "0.5.9: once only: the same format again leaves the record alone" "$(grep -cx unpackaged "$SEEN")" "1"
@@ -483,7 +510,7 @@ expect_eq "0.5.9: from 0.5.8, MailCraft and AniCraft (seen while hidden) are for
   "$(grep -c -x -e mailcraft -e anicraft "$SEEN")|$(grep -cx photocraft "$SEEN")" "0|1"
 expect_eq "0.5.9: and both are back in the list, without a version until the next check" \
   "$(awk -F'\t' '$1 == "mailcraft" || $1 == "anicraft" { print $1 "=" $5 }' "$CATALOG" | sort | tr '\n' ' ')" "anicraft= mailcraft= "
-cp "$TMP/catalog.before059seen" "$CATALOG"
+cp "$TMP/catalog.before059" "$CATALOG"; signed_cache
 cp "$TMP/seen.before059" "$SEEN"
 
 # --- refresh: failure keeps the old data -------------------------------------------------------
@@ -886,7 +913,7 @@ expect_true "once: the next read leaves a fresh cache fresh" "catalog_fresh"
 
 cp "$TMP/installed.baseline" "$TMP/installed"; INSTALLED_LOADED=0; INSTALLED=()
 cp "$TMP/sync-db.baseline" "$TMP/sync-db"; printf x >>"$TMP/sync/omarchy.db"; resync_memo
-cp "$TMP/catalog.baseline" "$CATALOG"
+cp "$TMP/catalog.baseline" "$CATALOG"; signed_cache
 stub curl 7
 
 # --- what comes from the network is bounded (marketplace review of 0.5.4, #14311) -----------------
@@ -1195,8 +1222,9 @@ cp "$CATALOG" "$TMP/catalog.before058"
 serve_list
 printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"2.0.0-1"}]}\n' >"$TMP/aur.json"
 ids() { cut -f1 "$CATALOG" | sort | tr '\n' ' '; }
-# An app only ArtCraft's list named, as a read of it left it in the cache.
+# An app only ArtCraft's list named, as a read of that list, signed, left it in the cache.
 printf 'brushcraft\tBrushCraft\tFuture Craft app\tsuite\t1.2.3-1\t#111111\t#222222\t#333333\n' >>"$CATALOG"
+signed_cache
 ids_before=$(ids)
 # A list in a layout this version does not know (here: the table renamed), signed by ArtCraft all the same.
 printf 'schema = 3\n[[app]]\nid = "photocraft"\nname = "PhotoCraft"\n' >"$TMP/upstream.toml"
@@ -1271,6 +1299,35 @@ expect_eq "0.7: the pinned key is an Ed25519 public key, and the suite's signatu
   "ED25519 Public-Key:|1"
 expect_eq "0.7: nothing of a refused download is left in the cache folder" "$(find "$CACHE_DIR" -maxdepth 1 -name 'list.*' | wc -l)" "0"
 
+# 0.7.1, the marketplace review of 0.7.0 (omacom/omarchy-plugin-marketplace#17199): 0.7.0 kept, after a
+# signature check that failed, whatever the cache held, and a cache from 0.6.7 or earlier came from lists
+# nobody signed. Until a signed list is read the choice is the list that comes with OmarCraft, nothing else.
+cp "$CATALOG" "$TMP/catalog.signed"
+never_signed                                   # the same cache, as 0.6.7 left it: no signed list behind it
+rm -f "$LIST_PROBLEM"
+refresh -f >/dev/null 2>&1                     # the list is served with another key's signature
+expect_eq "0.7.1: a signature check that fails with no signed list ever read leaves the bundled list only" \
+  "$?|$(problem)|$(grep -c '^brushcraft' "$CATALOG")|$(cut -f1 "$CATALOG" | cmp -s - <(builtin_rows | cut -f1) && echo bundled)" "0|signature|0|bundled"
+expect_true "0.7.1: list says which list it uses then" "list 2>&1 >/dev/null | grep -q 'its signature is missing or wrong): using the list that comes with OmarCraft'"
+reset_log omarchy-pkg-aur-add; reset_log yay; reset_log omarchy-launch-floating-terminal-with-presentation
+"$ROOT/bin/omarcraft" install brushcraft >/dev/null 2>&1; rc_front=$?
+"$ROOT/bin/omarcraft" job install brushcraft >/dev/null 2>&1; rc_job=$?
+expect_eq "0.7.1: the app an unsigned list named installs neither from the panel's command nor from the job's" \
+  "$rc_front|$rc_job|$(calls omarchy-pkg-aur-add | wc -l)|$(calls yay | wc -l)|$(calls omarchy-launch-floating-terminal-with-presentation | wc -l)" "1|1|0|0|0"
+expect_eq "0.7.1: the panel's state does not offer it" "$(state | jq -c '[.apps[] | select(.id == "brushcraft")] | length')" "0"
+# And the cache alone, read again by any command, never brings it back.
+cp "$TMP/catalog.signed" "$CATALOG"
+state >/dev/null
+expect_eq "0.7.1: nor does a cache that names it, while no signed list is on record" "$(grep -c '^brushcraft' "$CATALOG")" "0"
+# A cache a version of the signed era wrote (format 8 on) keeps its list through an update: the read is due
+# again, and the app the signed list named stays meanwhile.
+cp "$TMP/catalog.signed" "$CATALOG"; signed_cache
+printf '9\n' >"$CATALOG_FORMAT_FILE"
+ensure_cache
+expect_eq "0.7.1: a cache with a signed list keeps it over an update, and the list is read again at the next check" \
+  "$(grep -c '^brushcraft' "$CATALOG")|$([[ -n $(find "$LIST_READ" -mmin +"$LIST_MAX_AGE_MINUTES" 2>/dev/null) ]] && echo due)|$(cat "$CATALOG_FORMAT_FILE")" "1|due|8"
+rm -f "$LIST_PROBLEM"
+
 # A list that reads, with ArtCraft's signature: used, and everything on record is cleared.
 cp "$TMP/good.sig" "$TMP/upstream.toml.sig"
 refresh -f >/dev/null 2>&1
@@ -1318,10 +1375,11 @@ rm -f "$TMP/list-rc"; reset_log curl
 refresh -f >/dev/null 2>&1
 expect_eq "0.7: while the list cannot be read every check tries again, and the first good one clears the record" \
   "$(calls curl | grep -c launcher-catalog)|$(problem)" "2|"
-# The list read, the AUR silent: the check failed and kept the old cache, so the list is not on record as read.
+# The list read, the AUR silent: the check failed and kept the old cache, so the list is still due.
 list_due; echo 7 >"$TMP/aur-rc"
 refresh -f >/dev/null 2>&1
-expect_eq "0.7: a check the AUR failed does not count as a read of the list" "$?|$([[ -e $LIST_READ ]] && echo read)" "1|"
+expect_eq "0.7: a check the AUR failed does not count as a read of the list" \
+  "$?|$([[ -n $(find "$LIST_READ" -mmin +"$LIST_MAX_AGE_MINUTES" 2>/dev/null) ]] && echo due)" "1|due"
 rm -f "$TMP/aur-rc" "$REFRESH_FAILED"
 refresh -f >/dev/null 2>&1
 

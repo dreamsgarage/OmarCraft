@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.1 — unreleased
+
+The marketplace's review of 0.7.0 found one gap in it, closed here
+(omacom/omarchy-plugin-marketplace#17199).
+
+- **Fixed: an app could stay on offer that no list ArtCraft signed had named.** While the list cannot be read,
+  0.7.0 keeps what its cache holds, and a cache written by 0.6.7 or earlier came from lists nobody signed: an
+  app in it that does not come with OmarCraft stayed installable after a signature check that failed. Now an
+  app is offered only when it comes with OmarCraft or a list with ArtCraft's signature named it:
+  - the update from 0.6.7 or earlier brings the cache back to the list that comes with OmarCraft (versions
+    kept), and so does every command while no signed list was read, names and colours included;
+  - a read that fails before any signed list was read uses the list that comes with OmarCraft, never the
+    cache;
+  - once a signed list was read, it is kept while a later read fails, as in 0.7.0.
+  In practice nothing changes in the panel: since 2026-11-27 every cache already held only the bundled apps.
+- `omarcraft list` and `check` name the list in use while ArtCraft's cannot be read: *the last list read*, or
+  *the list that comes with OmarCraft*.
+- Tests: 400 offline (12 new: the review's case with the real commands, the update from an unsigned cache,
+  a cache of the signed era kept over an update).
+
 ## 0.7.0 — 2026-12-06
 
 ArtCraft's list is read again, from its new home and only with ArtCraft's signature, and a list that cannot
