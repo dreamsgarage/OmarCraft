@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.1 — unreleased
+## 0.7.1 — 2026-12-06
 
 The marketplace's review of 0.7.0 found one gap in it, closed here
 (omacom/omarchy-plugin-marketplace#17199).
