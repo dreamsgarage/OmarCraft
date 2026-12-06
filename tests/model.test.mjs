@@ -144,6 +144,16 @@ eq("0.5.9: a running job, a failed job and offline come first",
   ["A terminal is open and may ask for your password.", "Last job exited with status 1 · see the terminal",
    "Could not reach the AUR · list from just now"]);
 eq("0.5.9: nothing is said once the list reads", M.standingLine({ ...craft, listUnreadable: false }), "");
+// 0.7: the line says why. The list of 0.6.7 was gone from 2026-11-27 and nothing said so.
+eq("0.7: each reason has its line under the hero",
+  ["moved", "signature", "unreachable", "layout"].map((p) => M.standingLine({ ...craft, listUnreadable: true, listProblem: p })),
+  ["ArtCraft's app list has moved", "ArtCraft's app list failed its signature check",
+   "Could not reach ArtCraft's app list", "Could not read ArtCraft's app list"]);
+eq("0.7: a reason this version does not know reads as the plain line",
+  [M.standingLine({ ...craft, listUnreadable: true, listProblem: "something new" }), M.standingLine({ ...craft, listUnreadable: true })],
+  ["Could not read ArtCraft's app list", "Could not read ArtCraft's app list"]);
+eq("0.7: a reason alone says nothing: the panel waits for the failure to last (state's listUnreadable)",
+  M.standingLine({ ...craft, listUnreadable: false, listProblem: "moved" }), "");
 eq("0.5.9: the hero counts twenty-two tools before the first read", M.metaLine({ ...craft, apps: [], counts: { installed: 3 } }), "3 of 22 installed");
 
 // --- a click opens the app, also with an update pending (the author's rule, 0.5.9) ------------------

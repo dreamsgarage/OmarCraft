@@ -12,7 +12,8 @@
 #                                   terminal; an app from a package repo opens Omarchy's system update instead
 #   omarcraft job <verb> [id...]    The terminal side of install/update/system-update/remove; writes job.json
 #   omarcraft check [--notify]      List installed apps with a newer build; exit 0 if any
-#   omarcraft refresh [-f]          Fetch the catalog and versions (cached 24h, -f forces)
+#   omarcraft refresh [-f]          Check now: the versions, and ArtCraft's list when its last read is a day
+#                                   old (-f: even when the last check is recent)
 #   omarcraft list                  Print the catalog with install status
 #   omarcraft missing [group]       Exit 0 if any app of the group is not installed
 #   omarcraft seen                  Mark every catalog app as seen (clears "new"; the panel runs it on close)
@@ -41,7 +42,9 @@ CATALOG="$CACHE_DIR/catalog.tsv"
 # badges for the newer AUR builds show at the first read instead of the next six-hourly check. 6 (0.5.8):
 # ArtCraft's list in its new layout (17 apps, kind instead of group), so the new apps show at once. 7 (0.5.9):
 # ArtCraft's list moved to catalog.toml on 2026-11-11 and was not read since; MailCraft and AniCraft show at once.
-CATALOG_FORMAT=7
+# 8 (0.7): the list moved to getartcraft.com on 2026-11-27, signed, and was not read since; it is read at once,
+# and the marker 0.5.8 to 0.6.7 kept for an unreadable list goes (see LIST_PROBLEM).
+CATALOG_FORMAT=8
 CATALOG_FORMAT_FILE="$CACHE_DIR/catalog.format"
 SYNC_CACHE="$CACHE_DIR/sync.tsv"
 # The repos as they are now, not as of the last system update (see repo_check): a private copy of the
@@ -52,10 +55,23 @@ REPO_LATEST="$CACHE_DIR/repo-latest.tsv"
 PACMAN_CONF=/etc/pacman.conf
 PACMAN_SYNC_DIR=/var/lib/pacman/sync
 REFRESH_FAILED="$CACHE_DIR/refresh-failed"
-# Written when ArtCraft's list downloaded but no app in it could be read: its layout changed again. It holds
-# the time of the first such check, until a list reads again. The built-in list is used meanwhile; check and
-# list say so, and so does the panel (0.5.9: on 2026-11-11 the list moved and nobody saw it for eleven days).
-PARSE_FAILED="$CACHE_DIR/catalog-parse-failed"
+# Written by every check that could not read ArtCraft's list, until a list reads again: why (moved: the server
+# answers with an error, or with more than the bound; signature: missing or wrong; layout: no app in it could
+# be read; unreachable: no answer), then the first failed check (its time, and in seconds) and the latest one
+# (in seconds), tab-separated. The last list read is used meanwhile. check and list say so at once; the panel
+# says so once the checks have failed for LIST_PROBLEM_HOURS, so a server's bad hour raises no alarm and a
+# list that is gone is not missed again (2026-11-06: three days; 2026-11-11: eleven; 2026-11-27: until 0.7,
+# because a list that did not download at all left no trace).
+LIST_PROBLEM="$CACHE_DIR/catalog-problem"
+LIST_PROBLEM_HOURS=24
+LIST_REASON_RE='^(moved|signature|layout|unreachable)$'
+# Touched when ArtCraft's list is read. The list changes when ArtCraft adds an app, and it is 644 KB, so it is
+# read once a day (a check runs every six hours for the versions), and at every check while it cannot be read.
+LIST_READ="$CACHE_DIR/catalog-list-read"
+LIST_MAX_AGE_MINUTES=1200       # 20 hours: the fourth six-hourly check after a read reads it again
+# What 0.5.8 to 0.6.7 wrote for a list that downloaded with no readable app. 0.5.8 wrote it at every check
+# from 2026-11-11 on, and after 2026-11-27 no later version could clear it; the update to 0.7 removes it.
+LEGACY_PARSE_FAILED="$CACHE_DIR/catalog-parse-failed"
 REFRESH_LOCK="$STATE_DIR/refresh.lock"
 JOB_FILE="$STATE_DIR/job.json"
 LAST_JOB_FILE="$STATE_DIR/last-job.json"
@@ -67,13 +83,23 @@ LEGACY_VIKUNJA_DIR="$DATA_HOME/omarcraft/vikunja"
 LEGACY_VIKUNJA_ENTRY="$DATA_HOME/applications/vikunja-desktop.desktop"
 LEGACY_VIKUNJA_PID="$STATE_DIR/vikunja-server.pid"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
-# ArtCraft's own list of its apps, the file the official launcher is built from (2026-11-11 on; before, the
-# same list was Rust code in crates/core/src/catalog.rs).
-CATALOG_URL="https://raw.githubusercontent.com/storytold/craft-launcher/main/crates/core/catalog.toml"
+# ArtCraft's own list of its apps, the one its launcher reads (2026-11-27 on; from 2026-11-11 it was
+# crates/core/catalog.toml in storytold/craft-launcher, before that Rust code in crates/core/src/catalog.rs),
+# and its detached Ed25519 signature: base64 of the 64 bytes, over the list's exact bytes.
+CATALOG_URL="https://getartcraft.com/launcher-catalog.toml"
+CATALOG_SIG_URL="https://getartcraft.com/launcher-catalog.toml.sig"
+# The key the ArtCraft Launcher pins for that signature (crates/core/assets/launcher-catalog-public-key.pem in
+# storytold/craft-launcher, as of 2026-11-23). An app in the list becomes a tile that installs <id>-bin from the
+# AUR, so a list is used only when this key signed it. If ArtCraft changes its key, the list is refused (reason
+# "signature") until a release of OmarCraft carries the new one.
+CATALOG_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEArvYP9xTYyIXT+nJ3kRzhHtkTqbC1UnDCHPvO8iP/qRs=
+-----END PUBLIC KEY-----'
 AUR_RPC="https://aur.archlinux.org/rpc/v5/info"
 # Everything read from the network is untrusted and bounded, from the download to each field kept from it
 # (marketplace review of 0.5.4): a hostile or broken answer can neither fill memory nor reach the panel.
-CATALOG_MAX_BYTES=262144        # the upstream catalog; 45 KB on 2026-11-22
+CATALOG_MAX_BYTES=1048576       # ArtCraft's list: the launcher's own bound; 644 KB on 2026-12-06
+CATALOG_SIG_MAX_BYTES=128       # its signature: the launcher's own bound; 89 bytes
 AUR_MAX_BYTES=1048576           # one AUR answer for every tool; 10 KB in 2026-11
 MAX_APPS=64                     # apps kept from the upstream catalog; 19 on 2026-11-22
 NAME_MAX=48                     # characters in an app's name; the longest is 14
@@ -95,10 +121,11 @@ GROUPS_RE='^(all|creative|3d|office|notes)$'
 # Panel categories (0.5.8, the author's choice), shown in this order: Office, Creative and 3D Art; Craft
 # Anything stands alone in the panel's footer (solo). Craft apps not listed here are Creative, so a new
 # ArtCraft app shows up without a release of OmarCraft (AniCraft, 2026-11-10). MailCraft (a community app
-# ArtCraft added on 2026-11-10, mailcraft-bin since 2026-11-11) is Office.
+# ArtCraft added on 2026-11-10, mailcraft-bin since 2026-11-11) is Office, and so is NoteCraft (a community app
+# in the list since 2026-12, without a release yet).
 declare -A GROUP_OF=(
   [wordcraft]=office [gridcraft]=office [deckcraft]=office [pdfcraft]=office [typesetter]=office
-  [memospot]=office [planify]=office [mailcraft]=office
+  [memospot]=office [planify]=office [mailcraft]=office [notecraft]=office
   [cadcraft]=3d [solidcraft]=3d [texturecraft]=3d [materialcraft]=3d
   [craft-anything]=solo
 )
@@ -124,10 +151,12 @@ VERSION=""   # set by version_var
 declare -A PKGS_OF=([typesetter]=typesetter [planify]=planify)
 # Desktop ids that are not ai.storyteller.<id>: the tools beyond ArtCraft, and the community apps with their
 # own publishers: SolidCraft (its repo's assets/platforms/linux/io.tangencylabs.solidcraft.desktop) and
-# MailCraft (packaging/linux/io.github.billsecond.mailcraft.desktop, the file its release archive installs).
+# MailCraft (packaging/linux/io.github.billsecond.mailcraft.desktop, the file its release archive installs)
+# and NoteCraft (packaging/linux/com.alientechsoftware.notecraft.desktop in AlienTechSoftware/notecraft).
 declare -A DESKTOP_OF=(
   [memospot]=memospot [typesetter]=net.trowell.typesetter [planify]=io.github.alainm23.planify
   [solidcraft]=io.tangencylabs.solidcraft [mailcraft]=io.github.billsecond.mailcraft
+  [notecraft]=com.alientechsoftware.notecraft
 )
 
 # Glyphs (MDI range of the Nerd Font), checked by rendering; see docs/v1-design.md.
@@ -136,7 +165,7 @@ ICON_GROUP=$'\U000f01da'
 ICON_UPDATE=$'\U000f0450'
 ICON_NEW=$'\U0000f005'
 
-# Built-in copy of the suite, used when upstream can't be reached:
+# Built-in copy of ArtCraft's list (2026-12-06), used until a first list is read:
 # id<TAB>name<TAB>tagline<TAB>upstream group<TAB>brand colour<TAB>ink on light<TAB>ink on dark (ArtCraft's own).
 BUILTIN_CATALOG="photocraft	PhotoCraft	Image editing	suite	#2f7bf5	#1a5bc4	#7fb0ff
 vectorcraft	VectorCraft	Vector illustration	suite	#e8573f	#b83a24	#ff8a70
@@ -147,16 +176,19 @@ effectcraft	EffectCraft	Motion graphics and visual effects	suite	#e0368f	#b0206c
 anicraft	AniCraft	2D vector animation	suite	#dac604	#706500	#e8d84a
 designcraft	DesignCraft	Page layout and publishing	suite	#7bb51c	#457008	#a6e04a
 figcraft	FigCraft	Interface design and prototyping	suite	#02da96	#047a56	#4fe8b6
-soundcraft	SoundCraft	Recording, editing and mixing audio	suite	#1fa5c9	#0e7290	#5fd0ee
 wordcraft	WordCraft	Writing and document design	suite	#3f5fe0	#2a44b8	#8ea2ff
+soundcraft	SoundCraft	Recording, editing and mixing audio	suite	#1fa5c9	#0e7290	#5fd0ee
 deckcraft	DeckCraft	Presentations and slide shows	suite	#f07a1e	#a84f0a	#ffa060
 cadcraft	CADCraft	Computer-aided design and drafting	suite	#3ea6e8	#1a6fa8	#7cc8ff
 gridcraft	GridCraft	Spreadsheets and data	suite	#1f9d55	#12703a	#4fd68a
 texturecraft	TextureCraft	3D texture painting	suite	#c2672b	#9c4a15	#e58a4e
 materialcraft	MaterialCraft	Procedural material design	suite	#178a9c	#106573	#63c5d3
 craft-anything	Craft Anything	Find out how any software works, then craft your own	suite	#4e7bfb	#1659c4	#74aaff
+stencilcraft	StencilCraft	Vinyl, stencil and laser cut studio	suite	#702387	#5c1870	#cf98e0
+loopcraft	LoopCraft	Pattern-based music workstation	suite	#8a4dea	#5b21b6	#c4a5fa
 solidcraft	SolidCraft	Parametric 3D CAD	community	#46a1fb	#1653ae	#8cc4ff
-mailcraft	MailCraft	Mail, calendar and contacts	community	#0f68f0	#0634c4	#8fbfff"
+mailcraft	MailCraft	Mail, calendar and contacts	community	#0f68f0	#0634c4	#8fbfff
+notecraft	NoteCraft	Notes, notebooks and canvas pages	community	#7a45b8	#5a2388	#c8b3e8"
 # Tools beyond ArtCraft, same columns, upstream group "extra". A tool qualifies when it has a stable
 # desktop release, ships prebuilt (Arch repos or an AUR -bin) with a desktop entry, comes from a
 # maintained open-source upstream, stays near ~150 MiB idle in one native process unless it adds
@@ -176,7 +208,8 @@ declare -A APP_ICON=(
   [figcraft]=$'\U000f0001' [memospot]=$'\U000f11d7' [typesetter]=$'\U000f0284'
   [planify]=$'\U000f0576' [solidcraft]=$'\U000f01a7' [texturecraft]=$'\U000f00e3'
   [materialcraft]=$'\U000f1954' [craft-anything]=$'\U000f167a' [anicraft]=$'\U000f0937'
-  [mailcraft]=$'\U000f01ee'
+  [mailcraft]=$'\U000f01ee' [stencilcraft]=$'\U000f0a6b' [loopcraft]=$'\U000f07da'
+  [notecraft]=$'\U000f082e'
 )
 app_icon() {
   printf '%s' "${APP_ICON[$1]:-$ICON_ARTCRAFT}"
@@ -611,6 +644,107 @@ fetch_bounded() {
   printf '%s\n' "$out"
 }
 
+# A download of at most $1 bytes from $2 into the file $3, byte for byte (a signature is checked over them;
+# a shell variable would drop trailing newlines). The other arguments are curl's. 0: the whole answer is in
+# the file. 1: no answer (no network, a time-out, a transfer cut short), which says nothing about the file.
+# 2: the server answered with an error, or with more than the bound: the file is not there in a form this
+# version takes. Nothing is left in $3 unless it is whole.
+fetch_file() {
+  local max=$1 url=$2 out=$3 rc=0 size
+  shift 3
+  rm -f "$out" "$out.rc"
+  # curl's own status goes to a side file: the pipeline's is head's.
+  { curl -fsSL --max-filesize "$max" "$@" "$url" 2>/dev/null || printf '%s' "$?" >"$out.rc"; } \
+    | head -c $((max + 1)) >"$out" || true
+  [[ -s $out.rc ]] && rc=$(<"$out.rc")
+  rm -f "$out.rc"
+  [[ $rc =~ ^[0-9]{1,3}$ ]] || rc=1
+  size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+  if (( size > max )); then rm -f "$out"; return 2; fi
+  case $rc in
+    0) return 0 ;;
+    22 | 63) rm -f "$out"; return 2 ;;   # an HTTP error; a declared size over --max-filesize
+    *) rm -f "$out"; return 1 ;;
+  esac
+}
+
+# True when the file $1 carries ArtCraft's signature, read from the file $2 as the launcher reads it: base64
+# of the 64 bytes of an Ed25519 signature over the file's exact bytes, checked against CATALOG_PUBLIC_KEY.
+verify_list() {
+  local list=$1 sig=$2 ok=1
+  command -v openssl >/dev/null || return 1
+  if base64 -d "$sig" >"$list.rawsig" 2>/dev/null && [[ $(stat -c %s "$list.rawsig") == 64 ]] \
+    && printf '%s\n' "$CATALOG_PUBLIC_KEY" >"$list.key"; then
+    openssl pkeyutl -verify -pubin -inkey "$list.key" -rawin -in "$list" -sigfile "$list.rawsig" >/dev/null 2>&1 && ok=0
+  fi
+  rm -f "$list.rawsig" "$list.key"
+  return $ok
+}
+
+# ArtCraft's list, downloaded, checked and parsed, into UPSTREAM (rows as parse_upstream_catalog prints them),
+# or the reason it could not be had into LIST_REASON (see LIST_PROBLEM). No subshell: both are globals. The
+# signature is fetched after the list and only for a list that came whole; a signature that is not there is
+# a list that cannot be trusted, wherever the file went.
+UPSTREAM=""
+LIST_REASON=""
+read_upstream() {
+  local base="$CACHE_DIR/list.$$" rc=0
+  UPSTREAM=""
+  LIST_REASON=""
+  # What a run that was stopped mid-download left (the deadline of a background check).
+  find "$CACHE_DIR" -maxdepth 1 -name 'list.*' -mmin +60 -delete 2>/dev/null || true
+  fetch_file "$CATALOG_MAX_BYTES" "$CATALOG_URL" "$base" --max-time 30 || rc=$?
+  if (( rc == 0 )); then
+    fetch_file "$CATALOG_SIG_MAX_BYTES" "$CATALOG_SIG_URL" "$base.sig" --max-time 10 || rc=$?
+    (( rc == 2 )) && rc=3
+  fi
+  case $rc in
+    0)
+      if ! verify_list "$base" "$base.sig"; then
+        LIST_REASON=signature
+      else
+        UPSTREAM=$(parse_upstream_catalog <"$base" || true)
+        [[ -n $UPSTREAM ]] || LIST_REASON=layout
+      fi
+      ;;
+    2) LIST_REASON=moved ;;
+    3) LIST_REASON=signature ;;
+    *) LIST_REASON=unreachable ;;
+  esac
+  rm -f "$base" "$base.sig"
+}
+
+# Record that a check could not read ArtCraft's list, and why ($1): the first failure's time is kept, so
+# "since" stays true, and the latest one's is renewed, which is how the panel knows it lasts (LIST_PROBLEM).
+record_list_problem() {
+  local reason=$1 old="" since="" first="" now tmp
+  now=$(date +%s)
+  if [[ -s $LIST_PROBLEM ]]; then IFS=$'\t' read -r old since first _ <"$LIST_PROBLEM" || true; fi
+  if [[ ! $first =~ ^[0-9]{1,12}$ || ! $since =~ ^[0-9T:+-]{1,32}$ ]]; then first=$now; since=$(now_iso); fi
+  tmp=$(mktemp "$LIST_PROBLEM.XXXXXX")
+  printf '%s\t%s\t%s\t%s\n' "$reason" "$since" "$first" "$now" >"$tmp" && mv -f "$tmp" "$LIST_PROBLEM"
+}
+
+# What LIST_PROBLEM holds, into PROBLEM (the reason, or "" when the list reads or the file is not one of
+# ours), PROBLEM_SINCE (the first failed check's time) and PROBLEM_LASTS (1 once failed checks span
+# LIST_PROBLEM_HOURS: what the panel waits for). No subshell.
+PROBLEM=""
+PROBLEM_SINCE=""
+PROBLEM_LASTS=0
+load_list_problem() {
+  local reason="" since="" first="" last=""
+  PROBLEM=""
+  PROBLEM_SINCE=""
+  PROBLEM_LASTS=0
+  [[ -s $LIST_PROBLEM ]] || return 0
+  IFS=$'\t' read -r reason since first last <"$LIST_PROBLEM" || true
+  [[ $reason =~ $LIST_REASON_RE && $since =~ ^[0-9T:+-]{1,32}$ && $first =~ ^[0-9]{1,12}$ && $last =~ ^[0-9]{1,12}$ ]] || return 0
+  PROBLEM=$reason
+  PROBLEM_SINCE=$since
+  (( last - first >= LIST_PROBLEM_HOURS * 3600 )) && PROBLEM_LASTS=1
+  return 0
+}
+
 # Dependencies the named AUR packages declare that are neither installed nor in the Arch repos: the AUR
 # helper would build those from source, which OmarCraft never does. One per line; nothing when the AUR
 # cannot be asked (the install itself then fails on the network, as before).
@@ -681,7 +815,8 @@ ensure_cache() {
   [[ -f $CATALOG_FORMAT_FILE ]] && format=$(<"$CATALOG_FORMAT_FILE")
   [[ $format == "$CATALOG_FORMAT" ]] && return 0
   touch -d '-2 days' "$CATALOG"
-  rm -f "$REFRESH_FAILED"
+  # ArtCraft's list is read again at that check, whenever it was last read; the marker of 0.5.8 to 0.6.7 goes.
+  rm -f "$REFRESH_FAILED" "$LIST_READ" "$LEGACY_PARSE_FAILED"
   printf '%s\n' "$CATALOG_FORMAT" >"$CATALOG_FORMAT_FILE"
   # An update (a first run has no format yet, and records every app as seen on purpose: see reconcile_cache).
   # After the new format is recorded, so what it reads (load_sync) does not come back here.
@@ -743,23 +878,30 @@ catalog_rows() {
 
 # Network. Keeps the old data when the AUR cannot be reached: a failed check is never "up to date".
 refresh() {
-  local force="${1:-}" upstream versions id name tagline group color inkl inkd version new_names=()
+  local force="${1:-}" upstream versions id name tagline group color inkl inkd version new_names=() list_read=0
   ensure_cache
 
   if [[ $force != "-f" ]] && catalog_fresh && [[ ! -f $REFRESH_FAILED ]]; then
     return 0
   fi
 
-  local raw
-  raw=$(fetch_bounded "$CATALOG_MAX_BYTES" --max-time 10 "$CATALOG_URL" 2>/dev/null || true)
+  # ArtCraft's list: read once a day, and at every check while it cannot be read (LIST_READ). A list that
+  # cannot be had, for whatever reason, is a failure on record, never a quiet fallback (LIST_PROBLEM).
   upstream=""
-  if [[ -n $raw ]]; then
-    upstream=$(parse_upstream_catalog <<<"$raw" || true)
-    # A list that downloaded and holds no app this parser can read is a failure, not a quiet fallback
-    # (2026-11-06: a new layout went unnoticed for three days; 2026-11-11: for eleven). The first such check
-    # is the one recorded, so "since" stays true.
-    if [[ -z $upstream ]]; then [[ -s $PARSE_FAILED ]] || now_iso >"$PARSE_FAILED"; else rm -f "$PARSE_FAILED"; fi
+  if [[ ! -f $LIST_READ || -f $LIST_PROBLEM || -n $(find "$LIST_READ" -mmin +"$LIST_MAX_AGE_MINUTES" 2>/dev/null) ]]; then
+    read_upstream
+    upstream=$UPSTREAM
+    if [[ -n $upstream ]]; then
+      rm -f "$LIST_PROBLEM"
+      list_read=1
+    else
+      record_list_problem "$LIST_REASON"
+    fi
   fi
+  # Between two reads, and while the list cannot be read: the last list read, which is what the cache holds
+  # of ArtCraft's apps (0.7; until then a failed read brought the built-in list back, so an app known only
+  # from ArtCraft's list would have left the panel on a day its server was down).
+  [[ -n $upstream ]] || upstream=$(awk -F'\t' -v OFS='\t' '$4 != "extra" { print $1, $2, $3, $4, $6, $7, $8 }' "$CATALOG")
   [[ -n $upstream ]] || upstream="$BUILTIN_CATALOG"
   upstream+=$'\n'"$EXTRA_CATALOG"
 
@@ -772,15 +914,19 @@ refresh() {
     return 1
   fi
 
+  # Fields split on \x1f, not tab: a row kept from the cache may have an empty column, which tab would close up.
   local tmp
   tmp=$(mktemp)
-  while IFS=$'\t' read -r id name tagline group color inkl inkd; do
+  while IFS=$'\037' read -r id name tagline group color inkl inkd; do
     [[ $id =~ ^[a-z0-9-]+$ ]] || continue
     version=$(awk -F'\t' -v id="$id" '$1 == id { print $2 }' <<<"$versions")
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$tagline" "${group:-new}" "$version" \
       "${color:-}" "${inkl:-}" "${inkd:-}" >>"$tmp"
-  done <<<"$upstream"
+  done < <(tr '\t' '\037' <<<"$upstream")
   mv "$tmp" "$CATALOG"
+  # Only now is the list on record as read: a check the AUR failed kept the old cache, so the next one reads
+  # the list again.
+  (( list_read )) && touch "$LIST_READ"
   AUR_LOADED=0
   AUR_OF=()
   rm -f "$REFRESH_FAILED"
@@ -1200,7 +1346,7 @@ update() {
 check() {
   local notify_flag="${1:-}" ids names=() plain=() id
   refresh >/dev/null 2>&1 || true
-  parse_warning
+  list_warning
   load_installed
   load_sync
   ids=$(outdated_ids; outdated_ids repo)
@@ -1290,12 +1436,14 @@ state() {
 
   [[ -f $JOB_FILE ]] && job=$(jq -c . "$JOB_FILE" 2>/dev/null || echo null)
   [[ -f $LAST_JOB_FILE ]] && last=$(jq -c . "$LAST_JOB_FILE" 2>/dev/null || echo null)
+  load_list_problem
 
   jq -Rn \
     --arg generated "$(now_iso)" \
     --argjson age "$(catalog_age_seconds)" \
     --argjson offline "$([[ -f $REFRESH_FAILED ]] && echo true || echo false)" \
-    --argjson unreadable "$([[ -f $PARSE_FAILED ]] && echo true || echo false)" \
+    --argjson unreadable "$( (( PROBLEM_LASTS )) && echo true || echo false)" \
+    --arg problem "$PROBLEM" \
     --argjson refreshing "$(refreshing && echo true || echo false)" \
     --argjson job "$job" --argjson last "$last" \
     --argjson office "$office_json" '
@@ -1308,7 +1456,7 @@ state() {
     }] as $apps
     | {
         generatedAt: $generated, catalogAgeSeconds: $age, offline: $offline, refreshing: $refreshing,
-        listUnreadable: $unreadable,
+        listUnreadable: $unreadable, listProblem: $problem,
         counts: {
           installed: ($apps | map(select(.installed)) | length),
           available: ($apps | map(select((.installed | not) and .aurVersion != "")) | length),
@@ -1321,16 +1469,23 @@ state() {
       }' <<<"$rows"
 }
 
-# One line on stderr while ArtCraft's list cannot be read (see PARSE_FAILED).
-parse_warning() {
-  [[ -f $PARSE_FAILED ]] || return 0
-  printf "ArtCraft's app list could not be read since %s (its layout changed?): using the built-in list.\n" \
-    "$(cat "$PARSE_FAILED" 2>/dev/null)" >&2
+# One line on stderr while ArtCraft's list cannot be read, from the first failed check on (see LIST_PROBLEM).
+list_warning() {
+  local why
+  load_list_problem
+  case $PROBLEM in
+    moved) why="its server answers with an error: has the list moved?" ;;
+    signature) why="its signature is missing or wrong" ;;
+    layout) why="its layout changed?" ;;
+    unreachable) why="its server does not answer" ;;
+    *) return 0 ;;
+  esac
+  printf "ArtCraft's app list could not be read since %s (%s): using the last list read.\n" "$PROBLEM_SINCE" "$why" >&2
 }
 
 list() {
   local id name tagline group version status src where pkg
-  parse_warning
+  list_warning
   load_installed
   load_sync
   while IFS=$'\037' read -r id name tagline group version _; do
@@ -1582,7 +1737,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         *) die "usage: omarcraft quiet-updates on|off|status" ;;
       esac
       ;;
-    -h | --help | help) sed -n '3,27p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    -h | --help | help) sed -n '3,28p' "$SELF" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command: $1 (see omarcraft --help)" ;;
   esac
 fi

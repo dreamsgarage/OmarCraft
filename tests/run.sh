@@ -184,10 +184,46 @@ FOLLOW_APP_REPOS=1
 # Nothing the script touches may be real: every path it writes or deletes must point into the test
 # folder, or the suite stops before any test.
 for var in CACHE_DIR STATE_DIR DATA_HOME MENU_FILE LEGACY_VIKUNJA_DIR LEGACY_VIKUNJA_ENTRY LEGACY_VIKUNJA_PID \
-  SYNC_CACHE CATALOG_FORMAT_FILE PACMAN_SYNC_DIR PACMAN_CONF REPO_DB REPO_LATEST PARSE_FAILED; do
+  SYNC_CACHE CATALOG_FORMAT_FILE PACMAN_SYNC_DIR PACMAN_CONF REPO_DB REPO_LATEST LIST_PROBLEM LIST_READ \
+  LEGACY_PARSE_FAILED; do
   [[ ${!var} == "$TMP"/* ]] || { echo "refusing to run: $var=${!var} is outside $TMP" >&2; exit 2; }
 done
 set +e
+
+# ArtCraft's list is used only when ArtCraft's key signed it (0.7). The suite has a key of its own, made here
+# and gone with the test folder, in place of the pinned one: sign_list FILE writes FILE.sig the way ArtCraft
+# publishes it (base64 of the 64 bytes, one line). A curl stub then serves both, at the list's two addresses.
+ARTCRAFT_PUBLIC_KEY=$CATALOG_PUBLIC_KEY
+openssl genpkey -algorithm ed25519 -out "$TMP/list-key.pem" 2>/dev/null
+CATALOG_PUBLIC_KEY=$(openssl pkey -in "$TMP/list-key.pem" -pubout 2>/dev/null)
+sign_list() {
+  openssl pkeyutl -sign -inkey "$TMP/list-key.pem" -rawin -in "$1" -out "$1.rawsig" 2>/dev/null
+  { base64 -w0 "$1.rawsig"; echo; } >"$1.sig"
+  rm -f "$1.rawsig"
+}
+# A curl that serves ArtCraft's list from $TMP/upstream.toml and its signature from $TMP/upstream.toml.sig,
+# and the AUR's answer from $TMP/aur.json. $TMP/list-rc, sig-rc and aur-rc, when they hold a number other
+# than 0, make that download end with it instead, as curl does (22: the server answered with an error; 7 and
+# 28: no answer).
+serve_list() {
+  cat >"$TMP/bin/curl" <<STUB
+#!/bin/bash
+printf '%s\n' "\$*" >>"$TMP/log/curl"
+part=aur file="$TMP/aur.json"
+case "\$*" in
+  *launcher-catalog.toml.sig*) part=sig file="$TMP/upstream.toml.sig" ;;
+  *launcher-catalog.toml*) part=list file="$TMP/upstream.toml" ;;
+esac
+rc=\$(cat "$TMP/\$part-rc" 2>/dev/null || echo 0)
+(( rc == 0 )) || exit "\$rc"
+cat "\$file"
+STUB
+  chmod +x "$TMP/bin/curl"
+  rm -f "$TMP/list-rc" "$TMP/sig-rc" "$TMP/aur-rc"
+}
+# The next check reads ArtCraft's list, whenever it was last read (it is read once a day).
+list_due() { rm -f "$LIST_READ"; }
+problem() { cut -f1 "$LIST_PROBLEM" 2>/dev/null; }
 
 passed=0
 failed=0
@@ -212,7 +248,15 @@ expect_eq "the community apps (SolidCraft, MailCraft)" "$(awk -F'\t' '$4 == "com
   "solidcraft mailcraft "
 expect_eq "the apps of 2026-11-10 are read (AniCraft, MailCraft)" "$(grep '^anicraft\|^mailcraft' <<<"$parsed" | cut -f1-4 | tr '\t\n' '| ')" \
   "anicraft|AniCraft|2D vector animation|suite mailcraft|MailCraft|Mail, calendar and contacts|community "
-expect_eq "parser matches the built-in catalog" "$parsed" "$BUILTIN_CATALOG"
+# 0.7: the list as getartcraft.com serves it since 2026-11-27 (same entries, with release tables after them).
+parsed07=$(parse_upstream_catalog <"$ROOT/tests/fixtures/launcher-catalog-2026-12-06.toml")
+expect_eq "0.7: parser reads the list of 2026-12-06: all 22 apps" "$(wc -l <<<"$parsed07")" "22"
+expect_eq "0.7: the three apps ArtCraft added (StencilCraft, LoopCraft; NoteCraft, a community app)" \
+  "$(grep '^stencilcraft\|^loopcraft\|^notecraft' <<<"$parsed07" | cut -f1,2,4 | tr '\t\n' '| ')" \
+  "stencilcraft|StencilCraft|suite loopcraft|LoopCraft|suite notecraft|NoteCraft|community "
+expect_eq "parser matches the built-in catalog" "$parsed07" "$BUILTIN_CATALOG"
+expect_eq "0.7: the list of 2026-11-22 holds nothing the built-in list lacks or says otherwise" \
+  "$(grep -vxF -f <(printf '%s\n' "$BUILTIN_CATALOG") <<<"$parsed" | wc -l)" "0"
 toml_app() { printf '[[apps]]\nid = "%s"\nname = "%s"\ntagline = "%s"\nkind = "%s"\ncolor = [1, 2, 3]\nink_light = [4, 5, 6]\nink_dark = [7, 8, 9]\n' "$@"; }
 expect_eq "only an entry's own keys count, never its sub-tables', which come after them" \
   "$( { toml_app x-craft X Tag official; printf '[apps.details]\nname = "Not this"\n[[apps.details.features]]\ntitle = "t"\nid = "nope"\n'; } | parse_upstream_catalog)" \
@@ -233,7 +277,7 @@ expect_eq "the Rust list of before 2026-11-11 reads as no app (so it is reported
 ensure_cache
 expect_true "first run writes the built-in catalog without versions" "[[ \$(cut -f5 '$CATALOG' | sort -u) == '' ]]"
 expect_eq "cache has the full column set" "$(awk -F'\t' '{print NF}' "$CATALOG" | sort -u)" "8"
-expect_eq "first run marks every app as seen" "$(wc -l <"$SEEN")" "22"
+expect_eq "first run marks every app as seen" "$(wc -l <"$SEEN")" "25"
 expect_true "built-in catalog carries the extras" "grep -q '^memospot' \"$CATALOG\""
 expect_eq "first run made no network call" "$(calls curl | wc -l)" "0"
 catalog_fresh && fail "first-run cache is stale so versions are fetched at once" || ok "first-run cache is stale so versions are fetched at once"
@@ -248,6 +292,11 @@ expect_eq "Memospot is in Office now (Notes merged)" "$(group_for memospot)" "of
 expect_eq "3D Art group" "$(for i in cadcraft solidcraft texturecraft materialcraft; do group_for $i; echo; done | tr '\n' ' ')" "3d 3d 3d 3d "
 expect_eq "Craft Anything stands alone" "$(group_for craft-anything)" "solo"
 expect_eq "MailCraft is Office (the author, 2026-11-10)" "$(group_for mailcraft)" "office"
+expect_eq "0.7: NoteCraft is Office; StencilCraft and LoopCraft are Creative, like any new ArtCraft app" \
+  "$(for i in notecraft stencilcraft loopcraft; do group_for $i; echo; done | tr '\n' ' ')" "office creative creative "
+expect_eq "0.7: each has a glyph of its own; NoteCraft's desktop id is its publisher's" \
+  "$(for i in notecraft stencilcraft loopcraft; do [[ $(app_icon $i) != "$ICON_ARTCRAFT" ]] && printf y; done)|$(desktop_id_for stencilcraft)|$(desktop_id_for notecraft)" \
+  "yyy|ai.storyteller.stencilcraft|com.alientechsoftware.notecraft"
 expect_eq "a Craft app no list names is Creative" "$(group_for brushcraft)" "creative"
 expect_eq "desktop ids of the new apps (SolidCraft has its own publisher)" \
   "$(for i in solidcraft texturecraft materialcraft craft-anything; do desktop_id_for $i; echo; done | tr '\n' ' ')" \
@@ -291,9 +340,12 @@ ensure_cache
 expect_true "an unknown upstream Craft app is kept, not pruned" "grep -q '^brushcraft' \"$CATALOG\""
 grep -v '^brushcraft' "$CATALOG" >"$CATALOG.t" && mv "$CATALOG.t" "$CATALOG"; touch "$CATALOG"
 
-# Give the cache versions, as a successful refresh would.
+# Give the cache versions, as a successful refresh would. The three apps ArtCraft listed in 2026-12 have no
+# release and no package (0.7), so no version: hidden, like "unpackaged" below.
 while IFS=$'\t' read -r id name tagline group color inkl inkd; do
-  printf '%s\t%s\t%s\t%s\t1.0.0-1\t%s\t%s\t%s\n' "$id" "$name" "$tagline" "$group" "$color" "$inkl" "$inkd"
+  version=1.0.0-1
+  [[ $id =~ ^(stencilcraft|loopcraft|notecraft)$ ]] && version=""
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$tagline" "$group" "$version" "$color" "$inkl" "$inkd"
 done < <(builtin_rows) >"$CATALOG"
 printf 'unpackaged\tUnpackaged\tNo AUR build yet\tnew\t\t\t\t\n' >>"$CATALOG"
 touch "$CATALOG"
@@ -370,7 +422,7 @@ reset_log curl
 reset_log curl
 st=$(state)
 jq -e . <<<"$st" >/dev/null && ok "state is valid JSON" || fail "state is valid JSON"
-expect_eq "state counts" "$(jq -c .counts <<<"$st")" '{"installed":4,"available":18,"updates":2,"unpackaged":1}'
+expect_eq "state counts" "$(jq -c .counts <<<"$st")" '{"installed":4,"available":18,"updates":2,"unpackaged":4}'
 expect_eq "state: a repo tool" "$(jq -c '.apps[] | select(.id=="typesetter") | [.group,.kind,.source,.installedVersion,.updateReady,.desktopId]' <<<"$st")" \
   '["office","repo","repo","0.15.2-1",true,"net.trowell.typesetter"]'
 jq -e '.apps[] | select(.id=="vikunja")' <<<"$st" >/dev/null && fail "no app is Vikunja any more" || ok "no app is Vikunja any more"
@@ -416,7 +468,7 @@ printf 'unpackaged\nkolourpaint\n' >>"$SEEN"
 printf '6\n' >"$CATALOG_FORMAT_FILE"
 "$ROOT/bin/omarcraft" list >/dev/null 2>&1
 expect_eq "0.5.9: the update from an older format forgets the hidden app it had recorded, keeps the rest" \
-  "$(grep -c -x -e unpackaged -e kolourpaint "$SEEN")|$(grep -cx photocraft "$SEEN")|$(grep -cx kolourpaint "$SEEN")|$(cat "$CATALOG_FORMAT_FILE")" "1|1|1|7"
+  "$(grep -c -x -e unpackaged -e kolourpaint "$SEEN")|$(grep -cx photocraft "$SEEN")|$(grep -cx kolourpaint "$SEEN")|$(cat "$CATALOG_FORMAT_FILE")" "1|1|1|8"
 printf 'unpackaged\n' >>"$SEEN"
 "$ROOT/bin/omarcraft" list >/dev/null 2>&1
 expect_eq "0.5.9: once only: the same format again leaves the record alone" "$(grep -cx unpackaged "$SEEN")" "1"
@@ -828,7 +880,7 @@ rm -f "$CATALOG_FORMAT_FILE"; touch "$CATALOG"; now_iso >"$REFRESH_FAILED"
 ensure_cache
 catalog_fresh && fail "a cache an older version wrote is refreshed at once" || ok "a cache an older version wrote is refreshed at once"
 expect_true "the old failure's retry wait goes with it" "[[ ! -f '$REFRESH_FAILED' ]]"
-expect_eq "this version's format is recorded" "$(cat "$CATALOG_FORMAT_FILE")" "7"
+expect_eq "this version's format is recorded" "$(cat "$CATALOG_FORMAT_FILE")" "8"
 touch "$CATALOG"; ensure_cache
 expect_true "once: the next read leaves a fresh cache fresh" "catalog_fresh"
 
@@ -878,35 +930,36 @@ expect_true "curl is told the limit as well" "calls curl | grep -q -- '--max-fil
 cat >"$TMP/bin/curl" <<STUB
 #!/bin/bash
 printf '%s\n' "\$*" >>"$TMP/log/curl"
-[[ "\$*" == *raw.githubusercontent.com* ]] && { yes "[[apps]]" | head -c 30000000; exit 0; }
+[[ "\$*" == *launcher-catalog.toml* ]] && { yes "[[apps]]" | head -c 30000000; exit 0; }
 printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"9.0.0-1"},'
 printf '{"Name":"vectorcraft-bin","Version":"9.0.0-1; rm -rf x"},{"Name":"filmcraft-bin","Version":"$long"}]}\n'
 STUB
-chmod +x "$TMP/bin/curl"; rm -f "$REFRESH_FAILED"
+chmod +x "$TMP/bin/curl"; rm -f "$REFRESH_FAILED" "$LIST_PROBLEM"; list_due
+rows_before=$(cut -f1 "$CATALOG" | sort | tr '\n' ' ')
 refresh -f >/dev/null 2>&1
-expect_eq "a 30 MB catalog download falls back to the built-in list, and the check succeeds" "$?|$(wc -l <"$CATALOG")" "0|22"
+expect_eq "a 30 MB list is cut off and refused, the last list read stays, and the check succeeds" \
+  "$?|$(problem)|$(cut -f1 "$CATALOG" | sort | tr '\n' ' ')" "0|moved|$rows_before"
 expect_eq "a well-formed AUR version is kept, a malformed or overlong one is not" \
   "$(awk -F'\t' '$1 == "photocraft" || $1 == "vectorcraft" || $1 == "filmcraft" { print $1 "=" $5 }' "$CATALOG" | tr '\n' ' ')" \
   "photocraft=9.0.0-1 vectorcraft= filmcraft= "
-# A well-formed catalog padded past its limit is refused whole, not read up to the limit: the built-in
-# list stays (the padded copy says "Image editing, padded").
-{ printf '// %s\n' "$long" "$long" "$long" "$long" "$long" "$long" "$long" "$long"
-  for i in $(seq 1 40); do printf '// %s\n' "$long"; done
-  sed 's/"Image editing",/"Image editing, padded",/' "$fx"; } >"$TMP/padded.rs"
-cat >"$TMP/bin/curl" <<STUB
-#!/bin/bash
-[[ "\$*" == *raw.githubusercontent.com* ]] && exec cat "$TMP/padded.rs"
-printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"9.0.0-1"}]}\n'
-STUB
-chmod +x "$TMP/bin/curl"
+# A well-formed, signed list padded past its limit is refused whole, not read up to the limit: the last list
+# read stays (the padded copy says "Image editing, padded"). Within the limit the same file is read.
+{ for i in $(seq 1 48); do printf '# %s\n' "$long"; done
+  sed 's/^tagline = "Image editing"$/tagline = "Image editing, padded"/' "$ROOT/tests/fixtures/launcher-catalog-2026-12-06.toml"; } >"$TMP/upstream.toml"
+sign_list "$TMP/upstream.toml"
+serve_list
+printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"9.0.0-1"}]}\n' >"$TMP/aur.json"
+cp "$CATALOG" "$TMP/catalog.before-padded"
+list_due
 CATALOG_MAX_BYTES=200000 refresh -f >/dev/null 2>&1
-expect_eq "a catalog over its limit is refused whole: the built-in list stays" \
-  "$(wc -c <"$TMP/padded.rs" | awk '{ print ($1 > 200000) }')|$(awk -F'\t' '$1 == "photocraft" { print $3 }' "$CATALOG")" "1|Image editing"
-cat >"$TMP/bin/curl" <<STUB
-#!/bin/bash
-[[ "\$*" == *raw.githubusercontent.com* ]] && exit 22
-printf '{"version":5,"type":"multiinfo","results":['; head -c 1100000 /dev/zero | tr '\0' ' '; printf ']}\n'
-STUB
+expect_eq "a list over its limit is refused whole: the last list read stays" \
+  "$(wc -c <"$TMP/upstream.toml" | awk '{ print ($1 > 200000) }')|$(problem)|$(awk -F'\t' '$1 == "photocraft" { print $3 }' "$CATALOG")" "1|moved|Image editing"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: the same list within the limit (1 MiB, the launcher's own) is read, and nothing stays on record" \
+  "$(awk -F'\t' '$1 == "photocraft" { print $3 }' "$CATALOG")|$(problem)|$(( CATALOG_MAX_BYTES ))" "Image editing, padded||1048576"
+cp "$TMP/catalog.before-padded" "$CATALOG"
+printf '{"version":5,"type":"multiinfo","results":[' >"$TMP/aur.json"; head -c 1100000 /dev/zero | tr '\0' ' ' >>"$TMP/aur.json"; printf ']}\n' >>"$TMP/aur.json"
+echo 22 >"$TMP/list-rc"
 cp "$CATALOG" "$TMP/catalog.before"
 refresh -f >/dev/null 2>&1
 expect_eq "an AUR answer over its limit fails the check and keeps the list" "$?|$(cmp -s "$CATALOG" "$TMP/catalog.before" && echo kept)" "1|kept"
@@ -929,6 +982,7 @@ size=$(wc -c <<<"$st")
 expect_true "so its whole answer stays small ($size bytes)" "(( $size < 100000 ))"
 cp "$TMP/catalog.baseline" "$CATALOG"
 stub curl 7
+rm -f "$LIST_PROBLEM" "$TMP/upstream.toml" "$TMP/upstream.toml.sig" "$TMP/aur.json"
 
 # --- the repos as they are now (0.5.6) -------------------------------------------------------------
 # The system's lists are as old as its last update: on 2026-11-08 they said GridCraft 0.16.1 while
@@ -1134,36 +1188,97 @@ for f in installed sync-db fresh-db; do cp "$TMP/$f.before057" "$TMP/$f"; done
 cp "$TMP/catalog.before057" "$CATALOG"; INSTALLED_LOADED=0; INSTALLED=(); resync_memo; AUR_LOADED=0; AUR_OF=()
 rm -f "$REPO_LATEST"
 
-# --- 0.5.8 and 0.5.9: ArtCraft's list unreadable; names only in the notification -------------------
+# --- 0.5.8, 0.5.9 and 0.7: ArtCraft's list cannot be read; names only in the notification ----------
 
 for f in installed sync-db fresh-db; do cp "$TMP/$f" "$TMP/$f.before058"; done
 cp "$CATALOG" "$TMP/catalog.before058"
-cat >"$TMP/bin/curl" <<STUB
-#!/bin/bash
-printf '%s\n' "\$*" >>"$TMP/log/curl"
-if [[ "\$*" == *raw.githubusercontent.com* ]]; then cat "$TMP/upstream.toml"; exit 0; fi
-printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"2.0.0-1"}]}\n'
-STUB
-chmod +x "$TMP/bin/curl"
-# A list in a layout this version does not know (here: the table renamed).
+serve_list
+printf '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"2.0.0-1"}]}\n' >"$TMP/aur.json"
+ids() { cut -f1 "$CATALOG" | sort | tr '\n' ' '; }
+# An app only ArtCraft's list named, as a read of it left it in the cache.
+printf 'brushcraft\tBrushCraft\tFuture Craft app\tsuite\t1.2.3-1\t#111111\t#222222\t#333333\n' >>"$CATALOG"
+ids_before=$(ids)
+# A list in a layout this version does not know (here: the table renamed), signed by ArtCraft all the same.
 printf 'schema = 3\n[[app]]\nid = "photocraft"\nname = "PhotoCraft"\n' >"$TMP/upstream.toml"
-rm -f "$PARSE_FAILED" "$REFRESH_FAILED"
+sign_list "$TMP/upstream.toml"
+rm -f "$LIST_PROBLEM" "$REFRESH_FAILED"; list_due
 refresh -f >/dev/null 2>&1
-expect_true "0.5.8: a list that downloads but holds no readable app is recorded" "[[ -s '$PARSE_FAILED' ]]"
-expect_eq "0.5.8: the built-in list is used meanwhile" "$(wc -l <"$CATALOG")" "22"
-expect_true "0.5.8: list says so, on stderr" "list 2>&1 >/dev/null | grep -q 'could not be read'"
+expect_eq "0.5.8: a list that downloads but holds no readable app is recorded" "$(problem)" "layout"
+expect_eq "0.7: the last list read is used meanwhile, an app only ArtCraft's list named included" "$(ids)" "$ids_before"
+expect_true "0.5.8: list says so, on stderr" "list 2>&1 >/dev/null | grep -q 'could not be read since .* (its layout changed?): using the last list read'"
 expect_true "0.5.8: and so does check" "check 2>&1 >/dev/null | grep -q 'could not be read'"
-expect_eq "0.5.9: and so does the panel's state" "$(state | jq -c .listUnreadable)" "true"
-printf '2026-11-11T08:45:32-03:00\n' >"$PARSE_FAILED"
+expect_eq "0.7: the panel's state has the reason at once, and waits for the failure to last before it says so" \
+  "$(state | jq -c '[.listProblem, .listUnreadable]')" '["layout",false]'
+now=$(date +%s)
+printf 'layout\t2026-11-11T08:45:32-03:00\t%s\t%s\n' "$((now - 90000))" "$((now - 60))" >"$LIST_PROBLEM"
+expect_eq "0.5.9: once checks have failed for a day the panel's state says so" "$(state | jq -c '[.listProblem, .listUnreadable]')" '["layout",true]'
 refresh -f >/dev/null 2>&1
-expect_eq "0.5.9: a later check keeps the first failure's time, so 'since' stays true" "$(cat "$PARSE_FAILED")" "2026-11-11T08:45:32-03:00"
+expect_eq "0.5.9: a later check keeps the first failure's time, so 'since' stays true, and renews the latest" \
+  "$(cut -f1-3 "$LIST_PROBLEM" | tr '\t' '|')|$(( $(cut -f4 "$LIST_PROBLEM") >= now ))" "layout|2026-11-11T08:45:32-03:00|$((now - 90000))|1"
 expect_true "0.5.9: and list names it" "list 2>&1 >/dev/null | grep -q 'since 2026-11-11T08:45:32-03:00'"
-cp "$ROOT/tests/fixtures/catalog-2026-11-22.toml" "$TMP/upstream.toml"
+# A check failed two days ago and none since (a notebook that slept): nothing lasted, the panel says nothing.
+printf 'unreachable\t2026-11-11T08:45:32-03:00\t%s\t%s\n' "$((now - 200000))" "$((now - 199000))" >"$LIST_PROBLEM"
+expect_eq "0.7: one failed check long ago is not a failure that lasts" "$(state | jq -c '[.listProblem, .listUnreadable]')" '["unreachable",false]'
+printf 'whatever $(x)\tthen\n' >"$LIST_PROBLEM"
+expect_eq "0.7: a marker that is not one of ours says nothing, in the panel or on the command line" \
+  "$(state | jq -c '[.listProblem, .listUnreadable]')|$(list 2>&1 >/dev/null | wc -c)" '["",false]|0'
+rm -f "$LIST_PROBLEM"
+
+# 0.7: every way the list can fail is on record, each with its reason; the last list read stays.
+cp "$ROOT/tests/fixtures/launcher-catalog-2026-12-06.toml" "$TMP/upstream.toml"
+sign_list "$TMP/upstream.toml"
+cp "$TMP/upstream.toml.sig" "$TMP/good.sig"
+echo 22 >"$TMP/list-rc"; list_due
 refresh -f >/dev/null 2>&1
-expect_true "0.5.8: a readable list clears it" "[[ ! -e '$PARSE_FAILED' ]]"
+expect_eq "0.7: the server answers with an error (the list of 0.6.7, gone on 2026-11-27, left no trace): moved" \
+  "$?|$(problem)|$(ids)" "0|moved|$ids_before"
+expect_true "0.7: list says the server answers with an error" "list 2>&1 >/dev/null | grep -q 'has the list moved?'"
+rm -f "$LIST_PROBLEM"; echo 7 >"$TMP/list-rc"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: no answer from the list's server: unreachable, and the check itself succeeds" "$?|$(problem)|$(ids)" "0|unreachable|$ids_before"
+rm -f "$LIST_PROBLEM"; echo 28 >"$TMP/list-rc"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a time-out is no answer either" "$(problem)" "unreachable"
+rm -f "$LIST_PROBLEM" "$TMP/list-rc"; echo 22 >"$TMP/sig-rc"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a list without its signature is not used" "$(problem)|$(ids)" "signature|$ids_before"
+expect_true "0.7: list says the signature is missing or wrong" "list 2>&1 >/dev/null | grep -q 'its signature is missing or wrong'"
+rm -f "$LIST_PROBLEM"; echo 28 >"$TMP/sig-rc"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a signature that did not arrive (no answer) is the server not answering" "$(problem)" "unreachable"
+rm -f "$LIST_PROBLEM" "$TMP/sig-rc"
+sed -i 's/^tagline = "Image editing"$/tagline = "Image editinG"/' "$TMP/upstream.toml"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: one byte changed after ArtCraft signed: refused, nothing of it is used" \
+  "$(problem)|$(awk -F'\t' '$1 == "photocraft" { print $3 }' "$CATALOG")" "signature|Image editing"
+cp "$ROOT/tests/fixtures/launcher-catalog-2026-12-06.toml" "$TMP/upstream.toml"
+rm -f "$LIST_PROBLEM"; { head -c 150 /dev/zero | base64 -w0; echo; } >"$TMP/upstream.toml.sig"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a signature over its bound is refused" "$(wc -c <"$TMP/upstream.toml.sig" | awk '{ print ($1 > 128) }')|$(problem)" "1|signature"
+rm -f "$LIST_PROBLEM"; printf 'not base64 at all!\n' >"$TMP/upstream.toml.sig"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: so is one that is not a signature" "$(problem)" "signature"
+rm -f "$LIST_PROBLEM"; { head -c 64 /dev/zero | base64 -w0; echo; } >"$TMP/upstream.toml.sig"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: and 64 bytes that are not ArtCraft's signature of this list" "$(problem)" "signature"
+openssl genpkey -algorithm ed25519 -out "$TMP/other-key.pem" 2>/dev/null
+openssl pkeyutl -sign -inkey "$TMP/other-key.pem" -rawin -in "$TMP/upstream.toml" 2>/dev/null | base64 -w0 >"$TMP/upstream.toml.sig"
+rm -f "$LIST_PROBLEM"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a list signed with another key is refused" "$(problem)" "signature"
+expect_eq "0.7: the pinned key is an Ed25519 public key, and the suite's signatures do not pass it" \
+  "$(openssl pkey -pubin -in <(printf '%s\n' "$ARTCRAFT_PUBLIC_KEY") -noout -text 2>/dev/null | head -1)|$(CATALOG_PUBLIC_KEY=$ARTCRAFT_PUBLIC_KEY verify_list "$TMP/upstream.toml" "$TMP/good.sig"; echo $?)" \
+  "ED25519 Public-Key:|1"
+expect_eq "0.7: nothing of a refused download is left in the cache folder" "$(find "$CACHE_DIR" -maxdepth 1 -name 'list.*' | wc -l)" "0"
+
+# A list that reads, with ArtCraft's signature: used, and everything on record is cleared.
+cp "$TMP/good.sig" "$TMP/upstream.toml.sig"
+refresh -f >/dev/null 2>&1
+expect_true "0.5.8: a readable list clears it" "[[ ! -e '$LIST_PROBLEM' ]]"
 expect_eq "0.5.8: and nothing is said any more" "$(list 2>&1 >/dev/null | wc -c)" "0"
-expect_eq "0.5.9: nor in the panel's state" "$(state | jq -c .listUnreadable)" "false"
-expect_eq "0.5.9: the list's 19 apps and the 3 tools beyond ArtCraft" "$(wc -l <"$CATALOG")" "22"
+expect_eq "0.5.9: nor in the panel's state" "$(state | jq -c '[.listProblem, .listUnreadable]')" '["",false]'
+expect_eq "0.7: the list's 22 apps and the 3 tools beyond ArtCraft; an app the list no longer names is gone" \
+  "$(wc -l <"$CATALOG")|$(grep -c '^brushcraft' "$CATALOG")" "25|0"
 expect_eq "0.5.9: MailCraft and AniCraft come from the list" "$(cut -f1,4 "$CATALOG" | grep -E '^(anicraft|mailcraft)	' | tr '\t\n' ': ')" \
   "anicraft:suite mailcraft:community "
 st=$(state)
@@ -1173,6 +1288,52 @@ expect_eq "0.5.9: MailCraft is an Office app with its own desktop id and glyph" 
 expect_eq "0.5.9: AniCraft is a Creative app" \
   "$(jq -c '.apps[] | select(.id=="anicraft") | [.group,.upstreamGroup,.desktopId,.glyph,.color]' <<<"$st")" \
   "[\"creative\",\"suite\",\"ai.storyteller.anicraft\",\"$(printf '\U000f0937')\",\"#dac604\"]"
+expect_eq "0.7: NoteCraft is an Office app from the community, hidden while nobody packaged it" \
+  "$(jq -c '.apps[] | select(.id=="notecraft") | [.group,.upstreamGroup,.desktopId,.glyph,.aurVersion,.installed]' <<<"$st")" \
+  "[\"office\",\"community\",\"com.alientechsoftware.notecraft\",\"$(printf '\U000f082e')\",\"\",false]"
+expect_eq "0.7: StencilCraft and LoopCraft are Creative apps with their glyphs" \
+  "$(jq -c '[.apps[] | select(.id=="stencilcraft" or .id=="loopcraft") | [.group,.glyph]]' <<<"$st")" \
+  "[[\"creative\",\"$(printf '\U000f0a6b')\"],[\"creative\",\"$(printf '\U000f07da')\"]]"
+
+# The signature covers the file's exact bytes: a list ending in two more newlines, signed as it is, reads (a
+# shell variable would have dropped them, and the check with them).
+{ cat "$ROOT/tests/fixtures/launcher-catalog-2026-12-06.toml"; printf '\n\n'; } >"$TMP/upstream.toml"
+sign_list "$TMP/upstream.toml"
+list_due
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: the signature is checked over the downloaded bytes, trailing newlines included" "$(problem)|$(wc -l <"$CATALOG")" "|25"
+
+# Read once a day: the list is 644 KB and changes when ArtCraft adds an app; the versions are asked at every check.
+expect_true "0.7: a list that was read is on record as read" "[[ -f '$LIST_READ' ]]"
+reset_log curl
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: the next check asks the AUR and leaves the list alone, keeping what it read" \
+  "$(calls curl | grep -c launcher-catalog)|$(calls curl | grep -c aur.archlinux.org)|$(wc -l <"$CATALOG")" "0|1|25"
+touch -d '-21 hours' "$LIST_READ"; reset_log curl
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a day later the list and its signature are read again" "$(calls curl | grep -c launcher-catalog)" "2"
+echo 22 >"$TMP/list-rc"; touch -d '-21 hours' "$LIST_READ"
+refresh -f >/dev/null 2>&1
+rm -f "$TMP/list-rc"; reset_log curl
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: while the list cannot be read every check tries again, and the first good one clears the record" \
+  "$(calls curl | grep -c launcher-catalog)|$(problem)" "2|"
+# The list read, the AUR silent: the check failed and kept the old cache, so the list is not on record as read.
+list_due; echo 7 >"$TMP/aur-rc"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7: a check the AUR failed does not count as a read of the list" "$?|$([[ -e $LIST_READ ]] && echo read)" "1|"
+rm -f "$TMP/aur-rc" "$REFRESH_FAILED"
+refresh -f >/dev/null 2>&1
+
+# The update from 0.5.8 to 0.6.7: their marker for an unreadable list goes, and the list is read at once.
+# (0.5.8 wrote it at every check from 2026-11-11 on; after 2026-11-27 no 0.6.7 could clear it, so an install
+# updated from 0.5.8 said "Could not read ArtCraft's app list" for good.)
+printf '2026-11-28T12:22:22-03:00\n' >"$LEGACY_PARSE_FAILED"
+printf '7\n' >"$CATALOG_FORMAT_FILE"
+ensure_cache
+expect_eq "0.7: the update removes the marker 0.5.8 left, and reads the list at its first check" \
+  "$([[ -e $LEGACY_PARSE_FAILED ]] && echo kept)|$([[ -e $LIST_READ ]] && echo read)|$(cat "$CATALOG_FORMAT_FILE")|$(state | jq -c .listUnreadable)" "||8|false"
+refresh -f >/dev/null 2>&1
 
 installed_now "photocraft-bin 1.0.0-1"
 rm -f "$NOTIFIED"; reset_log omarchy-notification-send
@@ -1184,7 +1345,8 @@ expect_true "0.5.8: the notification names the app, without versions" \
 stub curl 7
 for f in installed sync-db fresh-db; do cp "$TMP/$f.before058" "$TMP/$f"; done
 cp "$TMP/catalog.before058" "$CATALOG"; INSTALLED_LOADED=0; INSTALLED=(); resync_memo; AUR_LOADED=0; AUR_OF=()
-rm -f "$NOTIFIED" "$PARSE_FAILED" "$REFRESH_FAILED" "$TMP/upstream.toml"
+rm -f "$NOTIFIED" "$LIST_PROBLEM" "$REFRESH_FAILED" "$TMP/upstream.toml" "$TMP/upstream.toml.sig" "$TMP/good.sig" "$TMP/aur.json"
+touch "$LIST_READ"
 
 # --- 0.5.7: deadlines (the marketplace review of 0.5.6, #14528) ---------------------------------------
 

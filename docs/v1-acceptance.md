@@ -193,3 +193,8 @@ commit hash. Nothing ships with a FAIL in the *Must* rows.
 | 97 | 0.6.7 · Installs and removals from OmarCraft keep the list in step; a version file that is not the launcher's never fails a job and is left as it is | | PASS | 2026-11-25, offline tests |
 | 98 | 0.6.7 · `off` takes out exactly OmarCraft's entries, and a file left empty goes; the file `CRAFT_VERSIONS_FILE` names is the one used | | PASS | 2026-11-25, offline tests |
 | 99 | 0.6.7 · Upgrade from every earlier release, back online with every tool | 2665bb0 | PASS | 2026-11-25, `tests/upgrade-paths.sh` (memory-capped): 0.1.0, 0.2.0, 0.5.0, 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6 and 0.5.8 all `ok`, online, 22 tools |
+| 100 | 0.7 · The author's machine after the update: ArtCraft's list is read from getartcraft.com with ArtCraft's signature, no line in the panel, StencilCraft, LoopCraft and NoteCraft known and hidden | | pending | |
+| 101 | 0.7 · The machine that says *Could not read ArtCraft's app list* since 2026-11-28 (updated from 0.5.8 after the list moved): after `omarchy plugin update` and `omarchy restart shell` the line is gone | | pending | the author |
+| 102 | 0.7 · Each way the list can fail is on record with its reason and has its line once it has lasted a day; the last list read stays; a list with a wrong or missing signature is never used | | pending | |
+| 103 | 0.7 · Upgrade from every earlier release, back online with every tool, ArtCraft's list read (the real list, its signature, the pinned key) | | pending | |
+| 104 | 0.7 · `omarchy-plugin-validate` passes and the marketplace's baseline scan reports nothing new | | pending | |

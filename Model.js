@@ -315,10 +315,19 @@ function standingLine(craft) {
                           : "Last job exited with status " + lj.exit + " · see the terminal"
   }
   if (craft.offline) return "Could not reach the AUR · list from " + ageText(craft.catalogAgeSeconds)
-  // ArtCraft's list downloaded but could not be read (its layout changed): the built-in list is shown, so a
-  // new ArtCraft app may be missing (0.5.9; `omarcraft list` says since when).
-  if (craft.listUnreadable) return "Could not read ArtCraft's app list"
+  // ArtCraft's list could not be read for a day of checks: the last list read is shown, so a new ArtCraft
+  // app may be missing (0.5.9; 0.7 says why; `omarcraft list` says since when, from the first failed check).
+  if (craft.listUnreadable) return listProblemText(craft.listProblem)
   return ""
+}
+
+// Why ArtCraft's list cannot be read (state's listProblem). A reason this version does not know reads as the
+// plain line of 0.5.9.
+function listProblemText(problem) {
+  if (problem === "moved") return "ArtCraft's app list has moved"
+  if (problem === "signature") return "ArtCraft's app list failed its signature check"
+  if (problem === "unreachable") return "Could not reach ArtCraft's app list"
+  return "Could not read ArtCraft's app list"
 }
 
 function refreshTip(craft) {

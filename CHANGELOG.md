@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.0 — unreleased
+
+ArtCraft's list is read again, from its new home and only with ArtCraft's signature, and a list that cannot
+be read is not missed any more. Plan in `docs/v0.7-plan.md`.
+
+- **Fixed: ArtCraft's list was not read since 2026-11-27, and nothing said so.** ArtCraft moved its list a
+  third time: `crates/core/catalog.toml` left storytold/craft-launcher that day, and the list is now
+  `https://getartcraft.com/launcher-catalog.toml`. OmarCraft kept showing its built-in list. That list still
+  names the same nineteen packaged apps, so nothing was missing yet; the first new app to get a package would
+  not have appeared. 0.7 reads the list at its new address.
+- **The list is used only with ArtCraft's signature.** ArtCraft signs its list (Ed25519) and its launcher
+  checks it against a pinned key; OmarCraft now carries the same key and makes the same check, with
+  `openssl`, over the downloaded bytes, before it reads a line. An app in the list becomes a tile that
+  installs `<id>-bin` from the AUR, so a list nobody signed is never read. If ArtCraft changes its key, the
+  list is refused, the panel says so, and a release of OmarCraft brings the new key.
+- **A list that cannot be read is on record from the first failed check, whatever the reason.** Until now only
+  a list that downloaded with no readable app was; one that did not download at all left no trace, which is
+  what happened on 2026-11-27. `omarcraft list` and `check` say why at once, with the time of the first
+  failed check. The panel says it once checks have failed for a day, so a server's bad hour raises no alarm:
+  *ArtCraft's app list has moved* (its server answers with an error), *ArtCraft's app list failed its
+  signature check*, *Could not read ArtCraft's app list* (its layout changed) or *Could not reach ArtCraft's
+  app list*.
+- **Fixed: *Could not read ArtCraft's app list* that never went away.** An install updated from 0.5.8 after
+  2026-11-27 said it for good: 0.5.8 wrote that marker at every check, and 0.6.7 could clear it only by
+  reading a list that was no longer there. The update to 0.7 removes it.
+- While the list cannot be read the panel keeps the last list it read. Before, the built-in list came back,
+  so an app known only from ArtCraft's list would have left the panel on a day its server was down.
+- The list (about 650 KB now, with ArtCraft's release data, which OmarCraft does not use) is read once a day
+  and at every check while it cannot be read; versions are asked every six hours as before. Its bound is
+  1 MB, its signature's 128 bytes: the bounds of ArtCraft's own launcher.
+- Three apps ArtCraft added to its list are known: StencilCraft and LoopCraft (Creative) and NoteCraft
+  (Office; a community app by Alien Tech Software). None has a package yet, so they stay hidden until one
+  does.
+- `omarcraft state` gains `listProblem` (`moved`, `signature`, `layout`, `unreachable` or empty);
+  `listUnreadable` is true once the failure has lasted a day.
+- Tests: 388 offline (32 new: the signature, each way the list can fail, the last list kept, the daily
+  read, the marker of 0.5.8). They sign the lists they serve with a key made in the test run; the fixture is
+  the list of 2026-12-06 without its asset rows. `tests/upgrade-paths.sh` now also requires that the check
+  after each upgrade has read the real list, with ArtCraft's signature and the pinned key.
+
 ## 0.6.7 — 2026-11-25
 
 Opening an app opens it, ArtCraft's list is read again, and ArtCraft's apps can leave their updates to

@@ -10,8 +10,9 @@ is not, what has a newer build, and one action per tool to launch, install, upda
 a prebuilt package, from a package repo (Omarchy's own or the Arch repos) or a `-bin` from the AUR,
 installed through Omarchy's own package commands, so pacman owns it and nothing is ever compiled.
 
-It carries the apps in [ArtCraft](https://getartcraft.com)'s own list, nineteen in November 2026, plus three
-tools that do what ArtCraft does not (see *Beyond ArtCraft*), in three categories:
+It carries the apps in [ArtCraft](https://getartcraft.com)'s own list, nineteen with a package in December
+2026 (the list names three more, StencilCraft, LoopCraft and NoteCraft, which show once they are packaged),
+plus three tools that do what ArtCraft does not (see *Beyond ArtCraft*), in three categories:
 
 - **Office:** WordCraft, GridCraft, DeckCraft, PdfCraft, Typesetter, Memospot, Planify, and MailCraft (mail,
   calendar and contacts; a community app by UCS Care Group, in ArtCraft's list)
@@ -76,8 +77,8 @@ command-line program (Typst's compiler, the Memos server itself) are not tiles: 
 
 ## Requirements
 
-- Omarchy 4 (Quattro); tested on Omarchy 4.5. Nothing else: the plugin uses Omarchy's bundled tools (`curl`, `jq`, the AUR
-  helper behind `omarchy-pkg-aur-add`) and no Python or extra packages.
+- Omarchy 4 (Quattro); tested on Omarchy 4.5. Nothing else: the plugin uses Omarchy's bundled tools (`curl`, `jq`,
+  `openssl`, the AUR helper behind `omarchy-pkg-aur-add`) and no Python or extra packages.
 
 ## Install
 
@@ -119,9 +120,12 @@ update or it does not (the command line still shows versions, see below).
 - **Hero.** The rocket logo, then the one-line situation: `16 OF 22 INSTALLED · 2 UPDATES` (the
   updates part in the urgent colour), `INSTALLING WORDCRAFT…`, `NOTHING INSTALLED YET`, `OFFLINE · CACHED
   LIST`, `LAST JOB FAILED`. The circular arrow at the right checks the AUR now; its tooltip says how old
-  the list is. A line under the hero appears only while something needs saying (a job, an error, offline,
-  or *Could not read ArtCraft's app list*: ArtCraft changed how it publishes its list, and until OmarCraft
-  reads it again the panel shows its built-in copy, so a newer ArtCraft app may be missing).
+  the list is. A line under the hero appears only while something needs saying: a job, an error, offline,
+  or ArtCraft's list. When the list could not be read for a day of checks the line says why: *ArtCraft's app
+  list has moved* (its server answers with an error), *ArtCraft's app list failed its signature check*,
+  *Could not read ArtCraft's app list* (its layout changed) or *Could not reach ArtCraft's app list*. Until
+  it reads again the panel shows the last list it read, so a newer ArtCraft app may be missing; `omarcraft
+  list` says so from the first failed check, with its time.
 - **After an update**, one line: `✓ Updated PhotoCraft and WordCraft`, naming only the apps whose newer
   build is really installed now (an update that left the old version names nothing, and its badge stays).
   It goes on the next key, after a few seconds, or when the panel closes.
@@ -310,15 +314,19 @@ plus `$P remove-menu` before removing if you ran `setup-menu`, and the keybindin
   job cut short (terminal closed, `Ctrl+C`) is reported as interrupted. Before an AUR install or update,
   OmarCraft checks the package's declared dependencies: if one is neither installed nor in the Arch repos,
   the AUR helper would compile it, so the job stops before anything is installed and says which one.
-- Network use: the app catalog (`crates/core/catalog.toml` of storytold/craft-launcher, the list ArtCraft's
-  own launcher is built from) from `raw.githubusercontent.com`, and versions
-  from the AUR RPC, every six hours, with bounded timeouts; the package lists of the configured repos through `checkupdates`, into a private copy. Every part
-  has a deadline: the downloads 10 and 15 seconds, `checkupdates` 2 minutes in all (a slow mirror cannot
+- Network use: ArtCraft's app list, the one its own launcher reads (`launcher-catalog.toml`, about 650 KB,
+  and its signature) from `getartcraft.com`, once a day; versions from the AUR RPC, every six hours, with
+  bounded timeouts; the package lists of the configured repos through `checkupdates`, into a private copy.
+  The list is used only when ArtCraft's signature on it is good (Ed25519, checked with `openssl` against
+  the key ArtCraft's launcher pins, which OmarCraft carries): an app in the list becomes a tile that installs
+  a package, so a list nobody signed is never read. Every part
+  has a deadline: the downloads 10 to 30 seconds, `checkupdates` 2 minutes in all (a slow mirror cannot
   hold it longer), a background check 5 minutes as a whole, and the panel ends any check still running
   after 5 minutes, so one stuck check never holds back the next. A failed check keeps the old list and
   says `OFFLINE`, never "up to date". The panel itself never waits on the network.
-- What comes from the network is untrusted and bounded: a download stops at a size (256 KB for the
-  catalog, 1 MB for an AUR answer; a longer one is refused whole), and only well-formed records are kept
+- What comes from the network is untrusted and bounded: a download stops at a size (1 MB for ArtCraft's
+  list and 128 bytes for its signature, the bounds of ArtCraft's own launcher; 1 MB for an AUR answer; a
+  longer one is refused whole), and only well-formed records are kept
   (a plain id, a name of at most 48 characters and a tagline of at most 96 without control characters,
   `#rrggbb` colours, version strings that look like versions, at most 64 apps). The panel's own data is
   bounded again on the way out, so neither a hostile nor a broken answer can fill the shell's memory.

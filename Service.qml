@@ -18,8 +18,9 @@ Item {
   property var job: null
   property var lastJob: null
   property bool offline: false
-  // ArtCraft's list downloaded but could not be read: the built-in list is shown (0.5.9).
+  // ArtCraft's list could not be read for a day of checks: the last list read is shown (0.5.9), and why (0.7).
   property bool listUnreadable: false
+  property string listProblem: ""
   property bool refreshing: false
   property int catalogAgeSeconds: -1
   property bool loaded: false
@@ -94,6 +95,7 @@ Item {
     lastJob = s.lastJob || null
     offline = s.offline === true
     listUnreadable = s.listUnreadable === true
+    listProblem = typeof s.listProblem === "string" ? s.listProblem : ""
     refreshing = s.refreshing === true
     catalogAgeSeconds = Number(s.catalogAgeSeconds)
     lastError = ""

@@ -8,6 +8,11 @@
 # checks that old data. Needs the network and Omarchy's tools; reads the package database; writes only in
 # the temporary folder.
 #
+# 0.7: the check after the upgrade must also have read ArtCraft's list, the real one, with ArtCraft's
+# signature and the key this version pins: nothing on record against it, and nothing left of the marker
+# 0.5.8 to 0.6.7 kept for an unreadable list (0.5.8 writes it at its own check here, as it did on every
+# install from 2026-11-11 on; 0.6.7 could not clear it after 2026-11-27).
+#
 #   bash tests/upgrade-paths.sh [repository]    default: https://github.com/dreamsgarage/OmarCraft.git
 #
 # The repository's HEAD is the version upgraded to. Run it before a release, on the commit to ship.
@@ -57,6 +62,11 @@ for ref in "${refs[@]}"; do
   if [[ $summary != "offline false,"* ]]; then
     echo "FAIL $ref ($old): after the upgrade the check does not come back online: ${summary:-no state}"; fail=1; continue
   fi
-  echo "ok   $ref ($old) -> $new: $summary"
+  cache="$XDG_CACHE_HOME/omarchy/omarcraft"
+  list=$(PATH="$TMP/stubs:$PATH" timeout 60 "$plugin/bin/omarcraft" state 2>/dev/null | jq -r '"\(.listUnreadable)|\(.listProblem)"' 2>/dev/null)
+  if [[ $list != "false|" || -e $cache/catalog-problem || -e $cache/catalog-parse-failed || ! -e $cache/catalog-list-read ]]; then
+    echo "FAIL $ref ($old): after the upgrade ArtCraft's list is not read: state ${list:-none}, $(ls "$cache" | tr '\n' ' ')"; fail=1; continue
+  fi
+  echo "ok   $ref ($old) -> $new: $summary, ArtCraft's list read"
 done
 (( fail == 0 ))

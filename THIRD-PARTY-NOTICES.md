@@ -36,6 +36,12 @@ parser, not part of the plugin's code. Source: https://github.com/storytold/craf
 (Until 0.5.8 the fixtures were copies of the launcher's earlier `crates/core/src/catalog.rs`, under the same
 terms.)
 
+`tests/fixtures/launcher-catalog-2026-12-06.toml` is the same catalog as the launcher fetches it since
+2026-11-27, from https://getartcraft.com/launcher-catalog.toml (built from storytold/craft-launcher at
+c6362817864df42d1fbfa105d3aaca9f728d434c, as its first lines say), without its asset rows; under the same terms.
+The public key in `bin/omarcraft` (`CATALOG_PUBLIC_KEY`) is the launcher's
+`crates/core/assets/launcher-catalog-public-key.pem`, which OmarCraft needs to check that catalog's signature.
+
 ```
 MIT License
 
