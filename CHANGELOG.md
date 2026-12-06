@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — unreleased
+## 0.7.0 — 2026-12-06
 
 ArtCraft's list is read again, from its new home and only with ArtCraft's signature, and a list that cannot
 be read is not missed any more. Plan in `docs/v0.7-plan.md`.
