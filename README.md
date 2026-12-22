@@ -220,9 +220,10 @@ goes. Off by default: OmarCraft writes nothing outside its own folders unless yo
 its prompt at start the same way; its own *File › Options › Updates › Check for updates* button is a separate
 check, which answers when you press it.
 
-Limits: the apps still look up their latest version when they start; they only stop offering it. A community
-app with an updater of its own that does not read this file (SolidCraft, MailCraft) is not listed and keeps
-checking for its own updates.
+Limits: quiet updates reach the apps that read this file: ArtCraft's own apps and NoteCraft. Three tools have
+update checks of their own that it does not reach (checked 2026-12-22): SolidCraft looks for a new version at
+start and once a day (the switch is in its Preferences, *Check at start and once a day*), MailCraft asks
+before it ever checks, and Memospot has its own updater (`updater` in `~/.memospot/memospot.yaml`).
 The file is the launcher's: if you install the ArtCraft Launcher, it shows these apps as kept on a choice it
 does not know. This is a stopgap until ArtCraft's own switch for managed installs ships
 ([RFC-0082](https://github.com/storytold/craft-contrib/pull/82), craft-libs#2629 and #572); OmarCraft will

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.2 — unreleased
+## 0.7.2 — 2026-12-22
 
 Quiet updates missed NoteCraft (the author, 2026-12-22). Notes in `docs/v0.7.2-plan.md`.
 
@@ -8,8 +8,8 @@ Quiet updates missed NoteCraft (the author, 2026-12-22). Notes in `docs/v0.7.2-p
   Launcher's version file the way ArtCraft's own apps do, but quiet updates listed ArtCraft's own apps only.
   So NoteCraft announced each new version itself ("Update and restart"), hours before the AUR had the
   package, while the panel, rightly, showed no update for it. Quiet updates now list NoteCraft too.
-  SolidCraft and MailCraft have updaters of their own that do not read the file: they are not listed and
-  keep checking for their own updates.
+  SolidCraft, MailCraft and Memospot have update checks of their own that do not read the file: quiet
+  updates do not reach them (README, Quiet updates, Limits).
 - **The list also follows what is installed at every check**, not only after an install, update or removal
   from OmarCraft: an app that Omarchy's update or a package command installed or removed is listed or taken
   out at the next check (every six hours, or *Check now*). It is also how an install that already had quiet
