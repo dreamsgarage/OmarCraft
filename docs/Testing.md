@@ -277,3 +277,17 @@ the README's development steps) and `omarchy restart shell`:
 | *Help › Check for Updates* in that app | `<App> <version> follows the version chosen in the launcher, so it does not update itself.` |
 | Install or remove an ArtCraft app from the panel | `$V` gains or loses that app's entry |
 | `$P/bin/omarcraft quiet-updates off` | OmarCraft's entries gone; `$V` gone if nothing else was in it; the apps offer their updates again |
+
+
+## 0.7.2: quiet updates and NoteCraft
+
+Same `P` and `V`. Quiet updates on, NoteCraft installed (`notecraft-bin`).
+
+| Do | Expect |
+|---|---|
+| `$P/bin/omarcraft quiet-updates status` | NoteCraft is named with the ArtCraft apps; SolidCraft and MailCraft are not (they do not read `$V`) |
+| An install that had quiet updates on before 0.7.2: `$P/bin/omarcraft refresh -f`, then `jq .apps.notecraft $V` | `{"ManagedBy":"OmarCraft"}`: the first check after the update lists it, no command needed |
+| Start NoteCraft; its log (`~/.config/notecraft/notecraft.log`) | `NoteCraft follows the launcher's choice (Unknown); no update offered here`; no update prompt, also when NoteCraft's latest release is newer than the package |
+| NoteCraft's *File › Options › Updates › Check for updates* | Its own check, apart from the prompt at start: it answers when pressed, with quiet updates on too |
+| Install or remove a listed app outside OmarCraft (`yay -S …`, Omarchy's update, `omarchy pkg drop …`), then `$P/bin/omarcraft refresh -f` | `$V` gains or loses that app's entry at the check |
+| `$P/bin/omarcraft quiet-updates off`, then `$P/bin/omarcraft refresh -f` | OmarCraft's entries gone and none written back |

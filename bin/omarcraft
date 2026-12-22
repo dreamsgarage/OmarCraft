@@ -125,7 +125,7 @@ GROUPS_RE='^(all|creative|3d|office|notes)$'
 # Anything stands alone in the panel's footer (solo). Craft apps not listed here are Creative, so a new
 # ArtCraft app shows up without a release of OmarCraft (AniCraft, 2026-11-10). MailCraft (a community app
 # ArtCraft added on 2026-11-10, mailcraft-bin since 2026-11-11) is Office, and so is NoteCraft (a community app
-# in the list since 2026-12, without a release yet).
+# in the list since 2026-12, notecraft-bin since 2026-12-12).
 declare -A GROUP_OF=(
   [wordcraft]=office [gridcraft]=office [deckcraft]=office [pdfcraft]=office [typesetter]=office
   [memospot]=office [planify]=office [mailcraft]=office [notecraft]=office
@@ -975,6 +975,11 @@ refresh() {
   AUR_OF=()
   rm -f "$REFRESH_FAILED"
   repo_check || true
+  # Quiet updates on: the version file follows what is installed at every check too, not only after a job of
+  # OmarCraft's (0.7.2). So an app that Omarchy's update or a package command installed or removed is listed or
+  # taken out within a check, and an app a newer OmarCraft starts to list (NoteCraft) is listed on the installs
+  # that already had quiet updates on. It never changes how the check ended.
+  if [[ -f $QUIET_FILE ]]; then INSTALLED_LOADED=0; INSTALLED=(); quiet_sync >/dev/null 2>&1 || true; fi
 
   # Only apps the panel shows (shown_id): one nobody packaged yet is announced once it can be installed.
   while IFS=$'\037' read -r id name _ _ version _; do
@@ -1652,26 +1657,37 @@ remove_menu() {
 # "follows the version chosen in the launcher" (craft-update's pins.rs and updater.rs, checked 2026-11-25; an
 # entry it cannot read counts as chosen elsewhere, never as stable, and the launcher keeps such an entry as it
 # is). With quiet updates on, OmarCraft lists each ArtCraft app installed as a package there, with QUIET_MARK,
-# and keeps the list in step after every job; off takes out exactly its own entries. Nothing else in the file
-# is touched: an app pinned in the launcher, or anything a newer launcher wrote, stays as it is. Off by default:
-# the plugin writes nothing outside its own folders unless asked (docs/approved-plan.md). A stopgap until
-# ArtCraft's own switch ships (storytold/craft-contrib#82, craft-libs#2629 and #572). A community app with an
-# updater of its own (MailCraft) does not read this file, so it is not listed.
+# and keeps the list in step after every job and at every check (0.7.2: an app installed or removed outside
+# OmarCraft, by Omarchy's update or a package command, is followed too); off takes out exactly its own entries.
+# Nothing else in the file is touched: an app pinned in the launcher, or anything a newer launcher wrote, stays
+# as it is. Off by default: the plugin writes nothing outside its own folders unless asked
+# (docs/approved-plan.md). A stopgap until ArtCraft's own switch ships (storytold/craft-contrib#82,
+# craft-libs#2629 and #572).
 QUIET_FILE="$STATE_DIR/quiet-updates"      # quiet updates are on while it exists; it lists OmarCraft's entries
 QUIET_MARK='{"ManagedBy":"OmarCraft"}'
 VERSIONS_MAX_BYTES=1048576                 # the launcher's version file; a few hundred bytes in 2026-11
+# A community app is listed only when it is known to read this file; an entry for one that does not would
+# promise a quiet it cannot keep. NoteCraft reads it (0.7.2): it carries craft-update's pins.rs and its updater
+# asks it before every check (crates/craft-update/src/pins.rs and crates/ui-egui/src/update_card/updater.rs in
+# AlienTechSoftware/notecraft), and its 0.0.41 build, started on 2026-12-22 with OmarCraft's entry, logged
+# "follows the launcher's choice (Unknown); no update offered here" and asked nothing; without the entry it
+# asked. SolidCraft and MailCraft have updaters of their own: neither build names the file, so they are not
+# listed and keep offering their own updates (docs/v0.7.2-plan.md).
+QUIET_COMMUNITY_RE='^(notecraft)$'
 
 versions_file() {
   local file=${CRAFT_VERSIONS_FILE:-}
   if [[ $file == /* ]]; then printf '%s' "$file"; else printf '%s' "$DATA_HOME/ArtCraft/versions/versions.json"; fi
 }
 
-# The apps quiet updates list: ArtCraft's own (upstream group suite), installed as packages.
+# The apps quiet updates list: ArtCraft's own (upstream group suite) and the community apps known to read the
+# version file (QUIET_COMMUNITY_RE), installed as packages.
 quiet_ids() {
   local id ugroup
   load_installed
   while IFS=$'\037' read -r id _ _ ugroup _; do
-    if [[ $ugroup == suite ]] && is_installed "$id"; then printf '%s\n' "$id"; fi
+    [[ $ugroup == suite || $id =~ $QUIET_COMMUNITY_RE ]] || continue
+    if is_installed "$id"; then printf '%s\n' "$id"; fi
   done < <(catalog_rows)
 }
 

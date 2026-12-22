@@ -1463,7 +1463,7 @@ expect_true "0.6.7: no command so far wrote ArtCraft's version file (quiet updat
 expect_eq "0.6.7: status says off" "$("$ROOT/bin/omarcraft" quiet-updates status)" "Quiet updates are off: ArtCraft's apps offer their own updates."
 installed_now "photocraft-bin 1.0.0-1" "wordcraft-bin 1.0.0-1" "solidcraft-bin 1.0.0-1" "mailcraft-bin 1.0.0-1" "typesetter 0.15.2-1"
 "$ROOT/bin/omarcraft" quiet-updates on >/dev/null
-expect_eq "0.6.7: on lists the installed ArtCraft apps only: no community app, no tool beyond ArtCraft" \
+expect_eq "0.6.7: on lists the installed ArtCraft apps only: no community app with an updater of its own, no tool beyond ArtCraft" \
   "$(jq -c .apps "$VF")" '{"photocraft":{"ManagedBy":"OmarCraft"},"wordcraft":{"ManagedBy":"OmarCraft"}}'
 expect_eq "0.6.7: and records them as its own" "$(tr '\n' ' ' <"$QUIET_FILE")" "photocraft wordcraft "
 expect_true "0.6.7: status names them" "\"\$ROOT/bin/omarcraft\" quiet-updates status | grep -q 'on for PhotoCraft, WordCraft:'"
@@ -1508,6 +1508,53 @@ expect_eq "0.6.7: the file CRAFT_VERSIONS_FILE names is the one written, as the 
 CRAFT_VERSIONS_FILE="$TMP/alt-versions.json" "$ROOT/bin/omarcraft" quiet-updates off >/dev/null
 expect_true "0.6.7: and the one off cleans" "[[ ! -e '$TMP/alt-versions.json' && ! -e '$QUIET_FILE' ]]"
 rm -f "$LAST_JOB_FILE" "$TMP/vf.once"
+
+# --- 0.7.2: quiet updates cover NoteCraft too, and follow what is installed at every check ---------------
+# NoteCraft is a community app that reads the launcher's version file the way ArtCraft's own apps do (its own
+# copy of craft-update's pins.rs; its 0.0.41 build, started with OmarCraft's entry, offered nothing and asked
+# nothing). 0.6.7 to 0.7.1 listed ArtCraft's own apps only, so on a machine with quiet updates on NoteCraft
+# went on offering its updates, hours before a package had them (the author, 2026-12-22).
+installed_now "photocraft-bin 1.0.0-1" "notecraft-bin 1.0.0-1" "solidcraft-bin 1.0.0-1" "mailcraft-bin 1.0.0-1"
+"$ROOT/bin/omarcraft" quiet-updates on >/dev/null
+expect_eq "0.7.2: on lists NoteCraft with ArtCraft's own apps; SolidCraft and MailCraft, which do not read the file, stay out" \
+  "$(jq -c .apps "$VF")" '{"photocraft":{"ManagedBy":"OmarCraft"},"notecraft":{"ManagedBy":"OmarCraft"}}'
+expect_true "0.7.2: status names it" "\"\$ROOT/bin/omarcraft\" quiet-updates status | grep -q 'on for PhotoCraft, NoteCraft:'"
+installed_now "photocraft-bin 1.0.0-1" "solidcraft-bin 1.0.0-1"
+write_job remove notecraft; end_job 0
+expect_eq "0.7.2: after its removal NoteCraft's entry goes, like any other" "$(jq -c .apps "$VF")" '{"photocraft":{"ManagedBy":"OmarCraft"}}'
+
+# An install that had quiet updates on before 0.7.2: the version file and the record as 0.7.1 left them, with
+# NoteCraft installed and not listed. No job runs; the next check lists it.
+installed_now "photocraft-bin 1.0.0-1" "notecraft-bin 1.0.0-1"
+printf '{"apps":{"photocraft":{"ManagedBy":"OmarCraft"}}}\n' >"$VF"; printf 'photocraft\n' >"$QUIET_FILE"
+fake_aur '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"1.0.0-1"},{"Name":"notecraft-bin","Version":"1.0.0-1"}]}'
+rm -f "$REFRESH_FAILED"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7.2: the first check after the update lists NoteCraft, without a job" \
+  "$?|$(jq -c .apps "$VF")|$(tr '\n' ' ' <"$QUIET_FILE")" \
+  '0|{"photocraft":{"ManagedBy":"OmarCraft"},"notecraft":{"ManagedBy":"OmarCraft"}}|photocraft notecraft '
+cp "$VF" "$TMP/vf.once"
+refresh -f >/dev/null 2>&1
+expect_true "0.7.2: a check with nothing to change leaves the file as it is" "cmp -s '$VF' '$TMP/vf.once'"
+# Installed or removed outside OmarCraft (Omarchy's update, a package command): no job ends, the check follows.
+installed_now "notecraft-bin 1.0.0-1" "deckcraft-bin 1.0.0-1"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7.2: a check lists an app installed outside OmarCraft and takes out one removed outside it" \
+  "$(jq -c '.apps | keys' "$VF")" '["deckcraft","notecraft"]'
+printf '{"apps":{"notecraft":{"Pinned":"v0.0.40"}}}\n' >"$VF"; : >"$QUIET_FILE"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7.2: a check leaves an app pinned in the launcher as the launcher has it" \
+  "$(jq -c .apps "$VF")|$(tr '\n' ' ' <"$QUIET_FILE")" '{"notecraft":{"Pinned":"v0.0.40"},"deckcraft":{"ManagedBy":"OmarCraft"}}|deckcraft '
+printf 'not json\n' >"$VF"
+refresh -f >/dev/null 2>&1
+expect_eq "0.7.2: a version file that is not the launcher's never changes how a check ended, and is left as it is" \
+  "$?|$(cat "$VF")" "0|not json"
+# Off: a check writes nothing there, as before.
+rm -f "$VF" "$QUIET_FILE"
+refresh -f >/dev/null 2>&1
+expect_true "0.7.2: with quiet updates off a check writes no version file" "[[ ! -e '$VF' && ! -e '$QUIET_FILE' ]]"
+stub curl 7
+rm -f "$TMP/vf.once" "$REFRESH_FAILED" "$LAST_JOB_FILE"
 
 # --- the panel's logic (Model.js), in Node -------------------------------------------------------
 

@@ -199,24 +199,30 @@ are pending.
 as soon as ArtCraft releases it. Its own updater cannot replace a package that pacman installed (it fails
 with "Permission denied"): update the app from OmarCraft instead. The AUR package usually has the new build
 within hours of the release; until it does, OmarCraft shows none. Quiet updates, below, stop these prompts
-for ArtCraft's own apps.
+for ArtCraft's own apps and NoteCraft.
 
-**Quiet updates (optional, 0.6.7).** Let ArtCraft's apps leave their updates to OmarCraft and Omarchy:
+**Quiet updates (optional, 0.6.7).** Let ArtCraft's apps, and NoteCraft, leave their updates to OmarCraft and
+Omarchy:
 
 ```
 omarcraft quiet-updates on       # off to undo, status to see which apps
 ```
 
 It writes one file, the ArtCraft Launcher's own version file (`~/.local/share/ArtCraft/versions/versions.json`,
-or the file `CRAFT_VERSIONS_FILE` names), with an entry for each ArtCraft app installed as a package, and keeps
-that list in step after every install, update and removal from OmarCraft. An app it lists offers no update
+or the file `CRAFT_VERSIONS_FILE` names), with an entry for each ArtCraft app installed as a package, and for
+NoteCraft, a community app that reads the same file (0.7.2). It keeps that list in step after every install,
+update and removal from OmarCraft, and at every check, so an app that Omarchy's update or a package command
+installed or removed is followed too. An app it lists offers no update
 itself, neither at start nor in *Help › Check for Updates*, which says the app "follows the version chosen in
 the launcher, so it does not update itself". `off` takes out exactly OmarCraft's entries and leaves the rest
 of the file as it is (an app you pinned in the ArtCraft Launcher, for example); a file left with nothing in it
-goes. Off by default: OmarCraft writes nothing outside its own folders unless you turn this on.
+goes. Off by default: OmarCraft writes nothing outside its own folders unless you turn this on. NoteCraft stops
+its prompt at start the same way; its own *File › Options › Updates › Check for updates* button is a separate
+check, which answers when you press it.
 
 Limits: the apps still look up their latest version when they start; they only stop offering it. A community
-app with an updater of its own (MailCraft) does not read this file and keeps its prompt; SolidCraft has none.
+app with an updater of its own that does not read this file (SolidCraft, MailCraft) is not listed and keeps
+checking for its own updates.
 The file is the launcher's: if you install the ArtCraft Launcher, it shows these apps as kept on a choice it
 does not know. This is a stopgap until ArtCraft's own switch for managed installs ships
 ([RFC-0082](https://github.com/storytold/craft-contrib/pull/82), craft-libs#2629 and #572); OmarCraft will
@@ -254,7 +260,7 @@ $P install-group all|creative|3d|office   # notes: office, as before 0.5.8
 $P remove <id>...             # floating terminal, Omarchy's pkg drop; your files stay
 $P update [id...]             # the named apps, or every app with a newer build; floating terminal
 $P check [--notify]           # pending updates; exit 0 if any
-$P quiet-updates on|off|status   # opt in: ArtCraft's apps offer no update themselves (Updates)
+$P quiet-updates on|off|status   # opt in: ArtCraft's apps and NoteCraft offer no update themselves (Updates)
                               # list and check show versions; while ArtCraft's list cannot be read
                               # (its layout changed), both say so on stderr
 $P refresh [-f]               # fetch catalog and AUR versions now
