@@ -46,6 +46,21 @@ stub omarchy-pkg-drop 0
 stub yay 0
 stub omarchy-launch-floating-terminal-with-presentation 0
 stub setsid 0                                 # detached refreshes are recorded, never run
+# gsettings, for Planify's one setting: its value is $TMP/planify-setting; without that file Planify's settings
+# are not on the system. $TMP/gsettings-deaf: writes are lost and still exit 0, as without a session bus. The
+# real one is never reached: it would write the settings of whoever runs the tests, HOME or not.
+cat >"$TMP/bin/gsettings" <<STUB
+#!/bin/bash
+printf '%s\\n' "\$*" >>"$TMP/log/gsettings"
+[[ \$2 == io.github.alainm23.planify && \$3 == dismissed-update-version && -f "$TMP/planify-setting" ]] || { echo "No such schema" >&2; exit 1; }
+case "\$1" in
+  get) printf "'%s'\\n" "\$(cat "$TMP/planify-setting")" ;;
+  set) [[ -f "$TMP/gsettings-deaf" ]] || { v=\${4#\\'}; printf '%s' "\${v%\\'}" >"$TMP/planify-setting"; } ;;
+  reset) [[ -f "$TMP/gsettings-deaf" ]] || : >"$TMP/planify-setting" ;;
+esac
+exit 0
+STUB
+chmod +x "$TMP/bin/gsettings"
 # pacman, answering the way the real one does (a fake that answers differently once hid a bug: 0.5.3), from
 # two files the tests edit: $TMP/installed, what -Q prints ("name version"), and $TMP/sync-db, the
 # configured repos' packages in repo order ("repo name version"). -Si takes any number of names and
@@ -185,7 +200,7 @@ FOLLOW_APP_REPOS=1
 # folder, or the suite stops before any test.
 for var in CACHE_DIR STATE_DIR DATA_HOME MENU_FILE LEGACY_VIKUNJA_DIR LEGACY_VIKUNJA_ENTRY LEGACY_VIKUNJA_PID \
   SYNC_CACHE CATALOG_FORMAT_FILE PACMAN_SYNC_DIR PACMAN_CONF REPO_DB REPO_LATEST LIST_PROBLEM LIST_READ \
-  LEGACY_PARSE_FAILED; do
+  LEGACY_PARSE_FAILED QUIET_FILE QUIET_LOCK QUIET_PLANIFY; do
   [[ ${!var} == "$TMP"/* ]] || { echo "refusing to run: $var=${!var} is outside $TMP" >&2; exit 2; }
 done
 set +e
@@ -1555,6 +1570,174 @@ refresh -f >/dev/null 2>&1
 expect_true "0.7.2: with quiet updates off a check writes no version file" "[[ ! -e '$VF' && ! -e '$QUIET_FILE' ]]"
 stub curl 7
 rm -f "$TMP/vf.once" "$REFRESH_FAILED" "$LAST_JOB_FILE"
+
+# --- 0.7.3: off stays off while a check runs, and Planify's notice is held -------------------------------
+# The marketplace review of 0.7.2 (omacom/omarchy-plugin-marketplace#19348): a check that had started before
+# `off` ended after it, and wrote the marker and the entries back.
+QUIET="$ROOT/bin/omarcraft"
+# The network of this section: the AUR answers, Flathub answers with $TMP/flathub.json (no such file: no
+# answer), nothing else does. While $TMP/flathub-hold is there Flathub keeps the check waiting, and
+# $TMP/flathub-asked says that it is.
+cat >"$TMP/bin/curl" <<STUB
+#!/bin/bash
+printf '%s\n' "\$*" >>"$TMP/log/curl"
+case "\$*" in
+  *flathub.org*)
+    if [[ -f "$TMP/flathub-hold" ]]; then
+      : >"$TMP/flathub-asked"
+      for _ in {1..500}; do [[ -f "$TMP/flathub-hold" ]] || break; sleep 0.02; done
+    fi
+    [[ -f "$TMP/flathub.json" ]] || exit 7
+    cat "$TMP/flathub.json" ;;
+  *aur.archlinux.org*) echo '{"version":5,"type":"multiinfo","results":[{"Name":"photocraft-bin","Version":"1.0.0-1"}]}' ;;
+  *) exit 7 ;;
+esac
+STUB
+chmod +x "$TMP/bin/curl"
+# Flathub's releases now, "version date" each, in the order Flathub lists them; its timestamps are strings.
+flathub_has() {
+  local r out=()
+  for r in "$@"; do out+=("{\"version\":\"${r% *}\",\"timestamp\":\"$(date -u -d "${r##* }" +%s)\"}"); done
+  (IFS=,; printf '{"id":"io.github.alainm23.planify","releases":[%s]}\n' "${out[*]}") >"$TMP/flathub.json"
+}
+flathub_calls() { calls curl | grep -c flathub.org; }
+setting() { cat "$TMP/planify-setting" 2>/dev/null || echo "not there"; }
+quiet_now() { printf '%s|%s|%s' "$([[ -e $QUIET_FILE ]] && echo on || echo off)" "$(jq -c '.apps | keys' "$VF" 2>/dev/null || echo none)" "$(setting)"; }
+wait_for() { local _; for _ in {1..500}; do [[ -e $1 ]] && return 0; sleep 0.02; done; return 1; }
+
+installed_now "photocraft-bin 1.0.0-1" "planify 4.21.0-1"
+: >"$TMP/planify-setting"
+flathub_has "4.22.0 2026-12-23" "4.21.3 2026-12-08"
+"$QUIET" quiet-updates on >"$TMP/quiet.out"
+expect_eq "0.7.3: on lists the apps and holds Planify's notice" "$(quiet_now)" 'on|["photocraft"]|4.22.0'
+expect_true "0.7.3: and says so" "grep -q \"^Planify: its notice for 4.22.0 is dismissed, in Planify's own setting.\$\" '$TMP/quiet.out'"
+expect_eq "0.7.3: it records what it stored and what was there" "$(cat "$QUIET_PLANIFY")" '{"set":"4.22.0","before":""}'
+
+# The review's case, with the real commands: the check is past its first look at the marker, waits for Flathub,
+# and has something to write (a newer Planify, a new app) when the user turns quiet updates off.
+flathub_has "4.23.0 2027-01-10" "4.22.0 2026-12-23"
+installed_now "photocraft-bin 1.0.0-1" "wordcraft-bin 1.0.0-1" "planify 4.21.0-1"
+: >"$TMP/flathub-hold"; rm -f "$TMP/flathub-asked"
+"$QUIET" refresh -f >/dev/null 2>&1 & running=$!
+wait_for "$TMP/flathub-asked"; asked=$?
+"$QUIET" quiet-updates off >"$TMP/quiet.out"; off_rc=$?
+rm -f "$TMP/flathub-hold"; wait "$running"
+expect_eq "0.7.3: quiet updates turned off while a check runs stay off when it ends, with nothing written back (the review of 0.7.2)" \
+  "$?|$asked|$off_rc|$(quiet_now)|$([[ -e $QUIET_PLANIFY ]] && echo record || echo none)" "0|0|0|off|none||none"
+"$QUIET" refresh -f >/dev/null 2>&1
+expect_eq "0.7.3: and the next check leaves them off" "$(quiet_now)" "off|none|"
+
+# A job ends the same way: its step waits for the lock while `off` holds it, and finds quiet updates off.
+"$QUIET" quiet-updates on >/dev/null
+exec 8>"$QUIET_LOCK"; flock 8
+(write_job install wordcraft; end_job 0) 8>&- & running=$!
+wait_for "$LAST_JOB_FILE"; sleep 0.3
+rm -f "$QUIET_FILE" "$VF" "$QUIET_PLANIFY"; : >"$TMP/planify-setting"        # what off does under the lock
+exec 8>&-; wait "$running"
+expect_eq "0.7.3: a job that ends while off runs writes nothing back either" "$(quiet_now)" "off|none|"
+
+# The other order: a check is writing, off waits for it and then takes out everything it wrote.
+"$QUIET" quiet-updates on >/dev/null
+exec 8>"$QUIET_LOCK"; flock 8
+"$QUIET" quiet-updates off >/dev/null 8>&- & running=$!
+sleep 0.5
+expect_eq "0.7.3: off waits for a check that is writing" "$(quiet_now)" 'on|["photocraft","wordcraft"]|4.23.0'
+exec 8>&-; wait "$running"
+expect_eq "0.7.3: and then takes out what it wrote" "$?|$(quiet_now)" "0|off|none|"
+
+# The lock never comes free: off says so and changes nothing; a check ends well without the step.
+"$QUIET" quiet-updates on >/dev/null
+exec 8>"$QUIET_LOCK"; flock 8
+out=$( (QUIET_LOCK_SECONDS=1; quiet_off) 8>&- 2>&1); rc=$?
+expect_eq "0.7.3: off that cannot get the lock fails, says so and leaves quiet updates on" "$rc|$out|$(quiet_now)" \
+  '1|omarcraft: another OmarCraft run is writing quiet updates; they are still on, try again|on|["photocraft","wordcraft"]|4.23.0'
+installed_now "photocraft-bin 1.0.0-1" "planify 4.21.0-1"
+(QUIET_LOCK_SECONDS=1; refresh -f) >/dev/null 2>&1 8>&-
+expect_eq "0.7.3: a check that cannot get it ends well and writes nothing there" "$?|$(quiet_now)" '0|on|["photocraft","wordcraft"]|4.23.0'
+exec 8>&-
+
+# Planify's notice, check by check.
+"$QUIET" quiet-updates off >/dev/null
+printf '4.21.3' >"$TMP/planify-setting"                       # a version the user dismissed before
+flathub_has "4.22.0 2026-12-23" "4.21.3 2026-12-08"
+"$QUIET" quiet-updates on >/dev/null
+flathub_has "4.23.0 2027-01-10" "4.22.0 2026-12-23"
+"$QUIET" refresh -f >/dev/null 2>&1
+expect_eq "0.7.3: a check follows the version Planify announces, and keeps what the user had" "$(setting)|$(cat "$QUIET_PLANIFY")" \
+  '4.23.0|{"set":"4.23.0","before":"4.21.3"}'
+"$QUIET" quiet-updates off >/dev/null
+expect_eq "0.7.3: off puts back what the user had dismissed" "$(quiet_now)" "off|none|4.21.3"
+
+"$QUIET" quiet-updates on >/dev/null
+printf '4.24.0' >"$TMP/planify-setting"                       # the user pressed Dismiss before a check came by
+flathub_has "4.24.0 2027-01-20" "4.23.0 2027-01-10"
+"$QUIET" refresh -f >/dev/null 2>&1
+"$QUIET" quiet-updates off >/dev/null
+expect_eq "0.7.3: a version the user dismissed is the user's: off leaves it" "$(setting)" "4.24.0"
+
+# Planify goes by the date, so the same choice is made here, also when a date is wrong (Flathub, 2026-12-29).
+: >"$TMP/planify-setting"
+flathub_has "4.22.1 2026-10-13" "4.22.0 2026-12-23" "4.21.3 2026-12-08" "4.21.2 2026-12-03"
+"$QUIET" quiet-updates on >/dev/null
+expect_eq "0.7.3: the version is the one Planify announces, the latest by date" "$(setting)" "4.22.0"
+
+# No answer, or one that is not a version: nothing changes and the check ends well.
+rm -f "$TMP/flathub.json"
+"$QUIET" refresh -f >/dev/null 2>&1
+expect_eq "0.7.3: Flathub does not answer: the check ends well and the setting stays" "$?|$(setting)" "0|4.22.0"
+bad=""
+for body in 'not json' '{"releases":[]}' '{"releases":"x"}' '{}' '[1]' "{\"releases\":[{\"version\":\"5' rm\",\"timestamp\":\"9\"}]}" \
+  '{"releases":[{"version":"5.0\n6","timestamp":"9"}]}' "{\"releases\":[{\"version\":\"$(printf '9%.0s' {1..80})\",\"timestamp\":\"9\"}]}" \
+  '{"releases":[{"version":"5.0","timestamp":"soon"}]}' '{"releases":[{"timestamp":"9"}]}'; do
+  printf '%s\n' "$body" >"$TMP/flathub.json"
+  quiet_follow check >/dev/null 2>&1
+  [[ $(setting) == 4.22.0 ]] || bad+="[$body] "
+done
+expect_eq "0.7.3: an answer that is not Flathub's, or not a version, is never stored" "$bad" ""
+head -c $((PLANIFY_MAX_BYTES + 10)) /dev/zero | tr '\0' ' ' >"$TMP/flathub.json"; printf '{"releases":[{"version":"5.0","timestamp":"9"}]}' >>"$TMP/flathub.json"
+quiet_follow check >/dev/null 2>&1
+expect_eq "0.7.3: nor is one longer than the bound" "$(setting)" "4.22.0"
+
+# Without a session bus gsettings says it worked and nothing is stored: no record of a write that did not happen.
+"$QUIET" quiet-updates off >/dev/null
+flathub_has "4.22.0 2026-12-23"
+: >"$TMP/gsettings-deaf"
+"$QUIET" quiet-updates on >"$TMP/quiet.out"
+expect_eq "0.7.3: a setting that does not take is not recorded, and status does not claim it" \
+  "$([[ -e $QUIET_PLANIFY ]] && echo record || echo none)|$(grep -c '^Planify: its notice is dismissed at the next check' "$TMP/quiet.out")" "none|1"
+rm -f "$TMP/gsettings-deaf"
+
+# After a job, Flathub is asked only for a Planify that has no dismissed version yet: a new install.
+reset_log curl
+write_job install planify; end_job 0
+expect_eq "0.7.3: Planify just installed: its notice is held when the job ends, before its first start" "$(setting)|$(flathub_calls)" "4.22.0|1"
+reset_log curl
+write_job update photocraft; end_job 0
+expect_eq "0.7.3: any later job does not ask Flathub" "$(flathub_calls)" "0"
+
+# Planify removed, or its settings gone: nothing asked, nothing written.
+installed_now "photocraft-bin 1.0.0-1"
+reset_log curl; reset_log gsettings
+"$QUIET" refresh -f >/dev/null 2>&1
+expect_eq "0.7.3: without Planify a check asks Flathub nothing and touches no setting" "$?|$(flathub_calls)|$(calls gsettings | wc -l)" "0|0|0"
+expect_true "0.7.3: and status does not name it" "! \"\$QUIET\" quiet-updates status | grep -q Planify"
+rm -f "$TMP/planify-setting"
+"$QUIET" quiet-updates off >/dev/null 2>"$TMP/quiet.err"
+expect_eq "0.7.3: off with Planify's settings gone is clean" "$?|$(quiet_now)|$(cat "$TMP/quiet.err")|$([[ -e $QUIET_PLANIFY ]] && echo record || echo none)" "0|off|none|not there||none"
+
+# Off by default: with quiet updates off nobody asks Flathub or reads Planify's setting.
+installed_now "photocraft-bin 1.0.0-1" "planify 4.21.0-1"; : >"$TMP/planify-setting"
+reset_log curl; reset_log gsettings
+"$QUIET" refresh -f >/dev/null 2>&1; write_job install planify; end_job 0
+expect_eq "0.7.3: with quiet updates off a check and a job ask Flathub nothing and touch no setting" "$(flathub_calls)|$(calls gsettings | wc -l)|$(quiet_now)" "0|0|off|none|"
+
+# On refused (a version file that is not the launcher's): Planify's setting goes back too.
+"$QUIET" quiet-updates on >/dev/null
+printf 'not json\n' >"$VF"
+"$QUIET" quiet-updates on >/dev/null 2>&1
+expect_eq "0.7.3: on that is refused leaves nothing of OmarCraft's in Planify's setting" "$?|$(cat "$VF")|$([[ -e $QUIET_FILE ]] && echo on || echo off)|$(setting)" "1|not json|off|"
+stub curl 7
+rm -f "$VF" "$QUIET_FILE" "$QUIET_LOCK" "$QUIET_PLANIFY" "$REFRESH_FAILED" "$LAST_JOB_FILE" "$TMP"/flathub* "$TMP"/quiet.* "$TMP/planify-setting"
 
 # --- the panel's logic (Model.js), in Node -------------------------------------------------------
 

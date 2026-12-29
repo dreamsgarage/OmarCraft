@@ -13,9 +13,11 @@
 # 0.5.8 to 0.6.7 kept for an unreadable list (0.5.8 writes it at its own check here, as it did on every
 # install from 2026-11-11 on; 0.6.7 could not clear it after 2026-11-27).
 #
-#   bash tests/upgrade-paths.sh [repository]    default: https://github.com/dreamsgarage/OmarCraft.git
+#   bash tests/upgrade-paths.sh [repository [release...]]    default: https://github.com/dreamsgarage/OmarCraft.git
 #
-# The repository's HEAD is the version upgraded to. Run it before a release, on the commit to ship.
+# The repository's HEAD is the version upgraded to. Run it before a release, on the commit to ship. Without
+# releases named it takes every one, a few minutes one after another; naming some lets several runs share them
+# (0.7.3), each with a folder of its own.
 
 set -uo pipefail
 
@@ -23,7 +25,7 @@ REPO=${1:-https://github.com/dreamsgarage/OmarCraft.git}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/stubs"
-for c in omarchy-shell omarchy-menu omarchy-notification-send setsid hyprctl; do
+for c in omarchy-shell omarchy-menu omarchy-notification-send setsid hyprctl gsettings; do
   printf '#!/bin/bash\nexit 0\n' >"$TMP/stubs/$c"
   chmod +x "$TMP/stubs/$c"
 done
@@ -31,6 +33,7 @@ done
 # Every release tag, and 0.5.3, the one release on main without a tag.
 mapfile -t refs < <(git ls-remote --tags "$REPO" 'v*' | sed -n 's|.*refs/tags/\(v[^^]*\)$|\1|p' | sort -uV)
 refs+=(57969bd)
+(( $# > 1 )) && refs=("${@:2}")
 target=$(git ls-remote "$REPO" HEAD | cut -f1)
 [[ -n $target ]] || { echo "cannot read $REPO" >&2; exit 2; }
 

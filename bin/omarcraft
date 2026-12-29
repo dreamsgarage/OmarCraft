@@ -20,8 +20,8 @@
 #   omarcraft setup-menu            Opt in: add an ArtCraft section to the Omarchy menu
 #   omarcraft remove-menu           Remove that section again
 #   omarcraft quiet-updates on|off|status
-#                                   Opt in: ArtCraft's apps stop offering their own updates, which come
-#                                   through OmarCraft and Omarchy instead (README, Quiet updates)
+#                                   Opt in: ArtCraft's apps, NoteCraft and Planify stop offering their own
+#                                   updates, which come through OmarCraft and Omarchy (README, Quiet updates)
 #
 # Only prebuilt packages are ever installed, so nothing is compiled: packages a configured repo ships
 # (Omarchy's own repo or the Arch repos) through omarchy-pkg-add, AUR -bin packages through Omarchy's
@@ -978,8 +978,9 @@ refresh() {
   # Quiet updates on: the version file follows what is installed at every check too, not only after a job of
   # OmarCraft's (0.7.2). So an app that Omarchy's update or a package command installed or removed is listed or
   # taken out within a check, and an app a newer OmarCraft starts to list (NoteCraft) is listed on the installs
-  # that already had quiet updates on. It never changes how the check ended.
-  if [[ -f $QUIET_FILE ]]; then INSTALLED_LOADED=0; INSTALLED=(); quiet_sync >/dev/null 2>&1 || true; fi
+  # that already had quiet updates on. Planify's notice is held here too (0.7.3). It never changes how the
+  # check ended.
+  quiet_follow check >/dev/null 2>&1 || true
 
   # Only apps the panel shows (shown_id): one nobody packaged yet is announced once it can be installed.
   while IFS=$'\037' read -r id name _ _ version _; do
@@ -1148,7 +1149,7 @@ end_job() {
   (( rc == 0 )) && rm -f "$NOTIFIED"
   # Quiet updates on: the version file follows what is installed now (an install lists its app, a removal
   # takes OmarCraft's entry out). It never changes how the job ended.
-  if [[ -f $QUIET_FILE ]]; then INSTALLED_LOADED=0; INSTALLED=(); quiet_sync >/dev/null 2>&1 || true; fi
+  quiet_follow job >/dev/null 2>&1 || true
   poke_panel
 }
 
@@ -1674,6 +1675,27 @@ VERSIONS_MAX_BYTES=1048576                 # the launcher's version file; a few 
 # asked. SolidCraft and MailCraft have updaters of their own: neither build names the file, so they are not
 # listed and keep offering their own updates (docs/v0.7.2-plan.md).
 QUIET_COMMUNITY_RE='^(notecraft)$'
+# Everything quiet updates write is written under one lock, and a check or a job asks under it whether they are
+# still on (0.7.3, the marketplace review of 0.7.2, omacom/omarchy-plugin-marketplace#19348): until then a check
+# that had started before `off` could end after it, and wrote QUIET_FILE and the entries back. Nothing that
+# waits for the network runs under the lock.
+QUIET_LOCK="$STATE_DIR/quiet-updates.lock"
+QUIET_LOCK_SECONDS=10                      # how long a command waits for the lock, held for a moment at a time
+QUIET_LOCK_BUSY=75
+# Planify (0.7.3) reads no such file and has no switch for its notice. At every start it asks Flathub for its
+# releases, takes the one with the latest date and shows "New version available!" for it, however it was
+# installed; the button opens Flathub, which does not update an Arch package (src/Services/Api.vala,
+# src/Layouts/Sidebar.vala and src/Widgets/NewVersionPopup.vala, the same in 4.21.0 and 4.22.1). It does keep
+# the version the user dismissed, in a setting of its own, and shows no notice for that one. With quiet updates
+# on and Planify installed, a check reads the same list, picks the version the way Planify does (by date, also
+# when a date is wrong: 4.22.1 came out with a date in October) and stores it there, as Dismiss does.
+# QUIET_PLANIFY records what OmarCraft stored and what was there before: `off` puts that back, unless the
+# setting changed since.
+PLANIFY_SCHEMA=io.github.alainm23.planify
+PLANIFY_KEY=dismissed-update-version
+PLANIFY_RELEASES_URL="https://flathub.org/api/v2/appstream/io.github.alainm23.planify?locale=en"
+PLANIFY_MAX_BYTES=1048576                  # Flathub's answer; 15 KB on 2026-12-29
+QUIET_PLANIFY="$STATE_DIR/quiet-planify.json"
 
 versions_file() {
   local file=${CRAFT_VERSIONS_FILE:-}
@@ -1691,9 +1713,107 @@ quiet_ids() {
   done < <(catalog_rows)
 }
 
+# Runs "$@" under QUIET_LOCK. The kernel lets the lock go with the process, so a run that was stopped never
+# leaves it held. QUIET_LOCK_BUSY: another process held it for QUIET_LOCK_SECONDS, and nothing ran.
+quiet_locked() {
+  local fd rc=0
+  mkdir -p "$STATE_DIR"
+  exec {fd}>"$QUIET_LOCK" || return 1
+  if flock -w "$QUIET_LOCK_SECONDS" "$fd"; then "$@" || rc=$?; else rc=$QUIET_LOCK_BUSY; fi
+  exec {fd}>&-
+  return "$rc"
+}
+
+# What every check ($1: check) and every job ($1: job) ends with. Nothing while quiet updates are off.
+quiet_follow() {
+  local planify
+  [[ -f $QUIET_FILE ]] || return 0
+  INSTALLED_LOADED=0
+  INSTALLED=()
+  load_installed
+  planify=$(planify_announced "$1") || planify=""
+  quiet_locked quiet_apply "$planify"
+}
+
+# Under the lock. Quiet updates may have been turned off since the check or the job began: then nothing is
+# written.
+quiet_apply() {
+  local rc=0
+  [[ -f $QUIET_FILE ]] || return 0
+  quiet_sync || rc=1
+  planify_hold "$1" || rc=1
+  return "$rc"
+}
+
+# The version Planify would announce now. Fails when there is nothing to hold (Planify is not installed as a
+# package) or no answer to go by. After a job ($1: job) it is looked up only for a Planify that has no
+# dismissed version yet, a new install; the checks do the rest.
+planify_announced() {
+  local current json version
+  is_installed planify || return 1
+  current=$(planify_dismissed) || return 1
+  [[ ${1:-} == job && -n $current ]] && return 1
+  json=$(fetch_bounded "$PLANIFY_MAX_BYTES" --max-time 10 "$PLANIFY_RELEASES_URL") || return 1
+  version=$(jq -r 'reduce (.releases // [])[] as $r ({t: 0, v: null};
+      ($r.timestamp | tostring | try tonumber catch 0) as $t | if $t > .t then {t: $t, v: $r.version} else . end)
+    | .v // empty' <<<"$json" 2>/dev/null) || return 1
+  [[ $version =~ $VERSION_RE ]] || return 1
+  printf '%s' "$version"
+}
+
+# The version Planify's setting holds as dismissed, "" for none. Fails when Planify's settings are not there.
+planify_dismissed() {
+  local value
+  value=$(gsettings get "$PLANIFY_SCHEMA" "$PLANIFY_KEY" 2>/dev/null) || return 1
+  value=${value#\'}
+  printf '%s' "${value%\'}"
+}
+
+# What QUIET_PLANIFY holds, into PLANIFY_SET and PLANIFY_BEFORE. Fails when there is no record of ours.
+PLANIFY_SET=""
+PLANIFY_BEFORE=""
+planify_record() {
+  PLANIFY_SET=$(jq -r '.set // empty' "$QUIET_PLANIFY" 2>/dev/null) || PLANIFY_SET=""
+  PLANIFY_BEFORE=$(jq -r '.before // empty' "$QUIET_PLANIFY" 2>/dev/null) || PLANIFY_BEFORE=""
+  [[ $PLANIFY_BEFORE =~ $VERSION_RE ]] || PLANIFY_BEFORE=""
+  [[ $PLANIFY_SET =~ $VERSION_RE ]]
+}
+
+# Under the lock: Planify's setting holds the version $1 as dismissed. A version the user dismissed is already
+# there and stays the user's. The setting is read back: without a session bus gsettings fails with status 0.
+planify_hold() {
+  local version=$1 current before
+  [[ $version =~ $VERSION_RE ]] || return 0
+  current=$(planify_dismissed) || return 0
+  [[ $current != "$version" ]] || return 0
+  before=$current
+  if planify_record && [[ $PLANIFY_SET == "$current" ]]; then before=$PLANIFY_BEFORE; fi
+  gsettings set "$PLANIFY_SCHEMA" "$PLANIFY_KEY" "'$version'" 2>/dev/null || return 1
+  [[ $(planify_dismissed) == "$version" ]] || return 1
+  jq -nc --arg set "$version" --arg before "$before" '{set: $set, before: $before}' >"$QUIET_PLANIFY.tmp" \
+    && mv -f "$QUIET_PLANIFY.tmp" "$QUIET_PLANIFY"
+}
+
+# Under the lock: puts back what Planify's setting held before OmarCraft's first write, unless it changed since.
+planify_release() {
+  local current
+  if planify_record && current=$(planify_dismissed) && [[ $current == "$PLANIFY_SET" ]]; then
+    if [[ -n $PLANIFY_BEFORE ]]; then
+      gsettings set "$PLANIFY_SCHEMA" "$PLANIFY_KEY" "'$PLANIFY_BEFORE'" 2>/dev/null || true
+    else
+      gsettings reset "$PLANIFY_SCHEMA" "$PLANIFY_KEY" 2>/dev/null || true
+    fi
+    if [[ $(planify_dismissed) == "$PLANIFY_SET" ]]; then
+      echo "omarcraft: Planify's setting could not be put back: its notice for $PLANIFY_SET stays dismissed" >&2
+    fi
+  fi
+  rm -f "$QUIET_PLANIFY"
+}
+
 # Brings the version file in step with what is installed: an ArtCraft app it does not name is listed, an
 # entry of OmarCraft's for an app no longer installed is taken out. Writes only when something changes, in
-# one step (a reader never sees half a file). A file that is not the launcher's JSON is left as it is.
+# one step (a reader never sees half a file). A file that is not the launcher's JSON is left as it is. Runs
+# under the lock.
 quiet_sync() {
   local file cur want ours next tmp
   file=$(versions_file)
@@ -1724,7 +1844,7 @@ quiet_sync() {
 }
 
 quiet_status() {
-  local id joined names=()
+  local id joined dismissed names=()
   if [[ ! -f $QUIET_FILE ]]; then
     echo "Quiet updates are off: ArtCraft's apps offer their own updates."
     return 0
@@ -1736,23 +1856,48 @@ quiet_status() {
     joined=$(printf '%s, ' "${names[@]}")
     echo "Quiet updates are on for ${joined%, }: their updates come through OmarCraft and Omarchy ($(versions_file))."
   fi
+  if is_installed planify && dismissed=$(planify_dismissed); then
+    if [[ -n $dismissed ]]; then
+      echo "Planify: its notice for $dismissed is dismissed, in Planify's own setting."
+    else
+      echo "Planify: its notice is dismissed at the next check that reaches Flathub."
+    fi
+  fi
 }
 
 quiet_on() {
-  mkdir -p "$STATE_DIR"
-  [[ -f $QUIET_FILE ]] || : >"$QUIET_FILE"
-  if ! quiet_sync; then
-    rm -f "$QUIET_FILE"
-    die "quiet updates stay off"
-  fi
+  local planify rc=0
+  planify=$(planify_announced) || planify=""
+  quiet_locked quiet_start "$planify" || rc=$?
+  (( rc != QUIET_LOCK_BUSY )) || die "another OmarCraft run is writing quiet updates; nothing changed, try again"
+  (( rc == 0 )) || die "quiet updates stay off"
   quiet_status
 }
 
-# Takes out OmarCraft's entries; the file goes when nothing else is in it (no file means every app follows
-# stable releases, as an empty one does).
+# Under the lock.
+quiet_start() {
+  [[ -f $QUIET_FILE ]] || : >"$QUIET_FILE"
+  if ! quiet_sync; then
+    rm -f "$QUIET_FILE"
+    planify_release
+    return 1
+  fi
+  planify_hold "$1" || true
+}
+
 quiet_off() {
-  local file next tmp
+  local rc=0
   if [[ ! -f $QUIET_FILE ]]; then quiet_status; return 0; fi
+  quiet_locked quiet_stop || rc=$?
+  (( rc != QUIET_LOCK_BUSY )) || die "another OmarCraft run is writing quiet updates; they are still on, try again"
+  (( rc == 0 )) || die "quiet updates could not be turned off"
+  quiet_status
+}
+
+# Under the lock: takes out OmarCraft's entries; the file goes when nothing else is in it (no file means every
+# app follows stable releases, as an empty one does). Planify's setting goes back to what it was.
+quiet_stop() {
+  local file next tmp
   file=$(versions_file)
   if [[ -f $file ]]; then
     if next=$(jq -c --argjson mark "$QUIET_MARK" 'if type == "object" then .apps = ((.apps // {}) | with_entries(select(.value != $mark))) else error("not the version file") end' "$file" 2>/dev/null) && [[ -n $next ]]; then
@@ -1766,8 +1911,8 @@ quiet_off() {
       echo "omarcraft: $file is not the ArtCraft Launcher's version file; it is left as it is" >&2
     fi
   fi
+  planify_release
   rm -f "$QUIET_FILE"
-  quiet_status
 }
 
 # Sourcing the script (tests) loads the functions without running a command.
