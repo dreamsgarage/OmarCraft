@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.3 — 2026-12-29
+
+The marketplace's review of 0.7.2 found one gap in quiet updates, closed here
+(omacom/omarchy-plugin-marketplace#19348), and quiet updates reach Planify (the author, 2026-12-29). Notes in
+`docs/v0.7.3-plan.md`.
+
+- **Fixed: quiet updates turned off while a check was running could come back on.** A check looked once, at its
+  start, whether quiet updates were on. If `quiet-updates off` ran before it ended, the check then wrote its
+  record back, and with it leave to write ArtCraft's version file at every later check. Everything quiet updates
+  write is now written under one lock, and a check or a job asks again under it whether they are still on. `off`
+  waits for a check that is writing and takes out what it wrote; if it cannot get the lock in ten seconds it
+  says so and changes nothing.
+- **Quiet updates hold Planify's notice too.** Planify announces each release on Flathub, days before the
+  package is in the repos, with a button that opens Flathub, and has no switch for it. It does remember the
+  version you dismissed. With quiet updates on and Planify installed, a check looks up the version Planify would
+  announce and stores it there, in Planify's own setting, as its *Dismiss* button does; `off` puts back what was
+  there. New with it, only then: one request to `flathub.org` at a check, the one Planify makes at every start.
+- `quiet-updates status` says which notice of Planify's is dismissed.
+- 0.7.2 said Planify had no update check of its own. It has one, and the README says so now.
+- Tests: 434 offline (25 new); `tests/upgrade-paths.sh` can be given releases, so several runs share them.
+
 ## 0.7.2 — 2026-12-22
 
 Quiet updates missed NoteCraft (the author, 2026-12-22). Notes in `docs/v0.7.2-plan.md`.

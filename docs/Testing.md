@@ -291,3 +291,16 @@ Same `P` and `V`. Quiet updates on, NoteCraft installed (`notecraft-bin`).
 | NoteCraft's *File › Options › Updates › Check for updates* | Its own check, apart from the prompt at start: it answers when pressed, with quiet updates on too |
 | Install or remove a listed app outside OmarCraft (`yay -S …`, Omarchy's update, `omarchy pkg drop …`), then `$P/bin/omarcraft refresh -f` | `$V` gains or loses that app's entry at the check |
 | `$P/bin/omarcraft quiet-updates off`, then `$P/bin/omarcraft refresh -f` | OmarCraft's entries gone and none written back |
+
+
+## 0.7.3: quiet updates, off during a check, and Planify
+
+Same `P` and `V`; `G="gsettings get io.github.alainm23.planify dismissed-update-version"`. Planify installed.
+
+| Do | Expect |
+|---|---|
+| `$P/bin/omarcraft quiet-updates on`, then `$G` | The version Planify announces, the latest **by date** in `https://flathub.org/api/v2/appstream/io.github.alainm23.planify`; `status` names it |
+| Start Planify | No *New version available!* card in its sidebar, also when Flathub is ahead of the package |
+| An install that had quiet updates on before 0.7.3: `$P/bin/omarcraft refresh -f`, then `$G` | The same: the first check after the update does it, no command needed |
+| `$P/bin/omarcraft refresh -f & sleep 1; $P/bin/omarcraft quiet-updates off; wait`, then `status` | Off, and still off after the check has ended; no entry of OmarCraft's in `$V` |
+| `$G` after `off` | What it was before `on` (`''` when no version was ever dismissed) |

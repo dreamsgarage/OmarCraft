@@ -198,17 +198,19 @@ are pending.
 **The apps' own update prompts.** A Craft app may announce a new version itself ("Update and restart")
 as soon as ArtCraft releases it. Its own updater cannot replace a package that pacman installed (it fails
 with "Permission denied"): update the app from OmarCraft instead. The AUR package usually has the new build
-within hours of the release; until it does, OmarCraft shows none. Quiet updates, below, stop these prompts
-for ArtCraft's own apps and NoteCraft.
+within hours of the release; until it does, OmarCraft shows none. Planify announces each release on Flathub
+("New version available!"), days before the package is in the repos; its *Update Now* button opens Flathub,
+which does not update the package you have. Quiet updates, below, stop these prompts for ArtCraft's own apps,
+NoteCraft and Planify.
 
-**Quiet updates (optional, 0.6.7).** Let ArtCraft's apps, and NoteCraft, leave their updates to OmarCraft and
-Omarchy:
+**Quiet updates (optional, 0.6.7).** Let ArtCraft's apps, NoteCraft and Planify leave their updates to OmarCraft
+and Omarchy:
 
 ```
 omarcraft quiet-updates on       # off to undo, status to see which apps
 ```
 
-It writes one file, the ArtCraft Launcher's own version file (`~/.local/share/ArtCraft/versions/versions.json`,
+For ArtCraft's apps it writes one file, the ArtCraft Launcher's own version file (`~/.local/share/ArtCraft/versions/versions.json`,
 or the file `CRAFT_VERSIONS_FILE` names), with an entry for each ArtCraft app installed as a package, and for
 NoteCraft, a community app that reads the same file (0.7.2). It keeps that list in step after every install,
 update and removal from OmarCraft, and at every check, so an app that Omarchy's update or a package command
@@ -220,7 +222,15 @@ goes. Off by default: OmarCraft writes nothing outside its own folders unless yo
 its prompt at start the same way; its own *File › Options › Updates › Check for updates* button is a separate
 check, which answers when you press it.
 
-Limits: quiet updates reach the apps that read this file: ArtCraft's own apps and NoteCraft. Three tools have
+Planify (0.7.3) does not read that file and has no switch for its notice, but it remembers the version you
+dismissed. With quiet updates on and Planify installed, each check looks up the version Planify would announce
+and stores it there (`dismissed-update-version` in Planify's own settings), as its *Dismiss* button does. `off`
+puts back what was there, unless you dismissed another version since.
+
+`off` holds also when a check is running at that moment: the check writes nothing back (0.7.3).
+
+Limits: a Planify released between two checks (every six hours) can show its notice until the next one. Quiet
+updates reach the apps that read the launcher's file (ArtCraft's own apps and NoteCraft) and Planify. Three tools have
 update checks of their own that it does not reach (checked 2026-12-22): SolidCraft looks for a new version at
 start and once a day (the switch is in its Preferences, *Check at start and once a day*), MailCraft asks
 before it ever checks, and Memospot has its own updater (`updater` in `~/.memospot/memospot.yaml`).
@@ -261,7 +271,7 @@ $P install-group all|creative|3d|office   # notes: office, as before 0.5.8
 $P remove <id>...             # floating terminal, Omarchy's pkg drop; your files stay
 $P update [id...]             # the named apps, or every app with a newer build; floating terminal
 $P check [--notify]           # pending updates; exit 0 if any
-$P quiet-updates on|off|status   # opt in: ArtCraft's apps and NoteCraft offer no update themselves (Updates)
+$P quiet-updates on|off|status   # opt in: ArtCraft's apps, NoteCraft and Planify offer no update themselves (Updates)
                               # list and check show versions; while ArtCraft's list cannot be read
                               # (its layout changed), both say so on stderr
 $P refresh [-f]               # fetch catalog and AUR versions now
@@ -325,6 +335,8 @@ plus `$P remove-menu` before removing if you ran `setup-menu`, and the keybindin
 - Network use: ArtCraft's app list, the one its own launcher reads (`launcher-catalog.toml`, about 650 KB,
   and its signature) from `getartcraft.com`, once a day; versions from the AUR RPC, every six hours, with
   bounded timeouts; the package lists of the configured repos through `checkupdates`, into a private copy.
+  Only with quiet updates on and Planify installed: Planify's list of releases from `flathub.org` (about 15 KB),
+  every six hours, the same address Planify itself asks at every start.
   The list is used only when ArtCraft's signature on it is good (Ed25519, checked with `openssl` against
   the key ArtCraft's launcher pins, which OmarCraft carries): an app in the list becomes a tile that installs
   a package, so a list nobody signed is never read, and an app is offered only when it comes with OmarCraft
@@ -334,8 +346,8 @@ plus `$P remove-menu` before removing if you ran `setup-menu`, and the keybindin
   after 5 minutes, so one stuck check never holds back the next. A failed check keeps the old list and
   says `OFFLINE`, never "up to date". The panel itself never waits on the network.
 - What comes from the network is untrusted and bounded: a download stops at a size (1 MB for ArtCraft's
-  list and 128 bytes for its signature, the bounds of ArtCraft's own launcher; 1 MB for an AUR answer; a
-  longer one is refused whole), and only well-formed records are kept
+  list and 128 bytes for its signature, the bounds of ArtCraft's own launcher; 1 MB for an AUR answer and
+  for Flathub's; a longer one is refused whole), and only well-formed records are kept
   (a plain id, a name of at most 48 characters and a tagline of at most 96 without control characters,
   `#rrggbb` colours, version strings that look like versions, at most 64 apps). The panel's own data is
   bounded again on the way out, so neither a hostile nor a broken answer can fill the shell's memory.
@@ -343,7 +355,8 @@ plus `$P remove-menu` before removing if you ran `setup-menu`, and the keybindin
   of the package lists the repo check uses) and `~/.local/state/omarchy/omarcraft/` (job records,
   seen apps, notification state). Nothing under `~/.config` without the opt-in commands, and nothing else
   outside these two folders unless you turn on quiet updates, which writes only its own entries in ArtCraft's
-  version file (`~/.local/share/ArtCraft/versions/versions.json`). Where 0.5.0
+  version file (`~/.local/share/ArtCraft/versions/versions.json`) and, with Planify installed, one setting of
+  Planify's (`dismissed-update-version`). Where 0.5.0
   installed Vikunja, 0.5.1 deletes, once, the two files 0.5.0 wrote for it: its desktop entry in
   `~/.local/share/applications` and that entry's launcher.
 
