@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.5 — 2026-12-30
+
+- **Fixed: the panel could miss the theme's colours on Qt 6.12** (Omarchy 4.5 and later). The panel asked for them
+  as `Color`, a name Qt Quick now has for a type of its own, so the accent (the outline of the selected app) and the
+  choice between light and dark icon colours could come out empty. It now asks for `Commons.Color`, as Omarchy's
+  own panels do. The marketplace's validation reported it (`qt612-unqualified-color`).
+- Tests: 435 offline (1 new: no QML file uses the short name).
+
 ## 0.7.4 — 2026-12-30
 
 Words only: the plugin's description says what the apps do.

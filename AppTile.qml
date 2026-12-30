@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // One tile of the grid layout: the app's glyph in its own ArtCraft colour over its name, three per
@@ -19,8 +20,8 @@ CursorSurface {
   property color badgeColor: urgent
   property bool actionsEnabled: true
   property bool isCursor: false
-  property color urgent: Color.urgent
-  property color accent: Color.accent
+  property color urgent: Commons.Color.urgent
+  property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
   property string tooltipText: ""
 
@@ -74,7 +75,7 @@ CursorSurface {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: tile.badge
-      color: Color.popups.background
+      color: Commons.Color.popups.background
       font.family: tile.fontFamily
       font.pixelSize: Style.font.caption
       font.bold: true

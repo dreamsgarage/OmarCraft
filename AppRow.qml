@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // One row of the panel: glyph · name over subtext · one action at the right edge. The recipe is the
@@ -21,7 +22,7 @@ CursorSurface {
   property bool updateReady: false
   property bool actionsEnabled: true
   property bool isCursor: false
-  property color urgent: Color.urgent
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
   property Component extra: null
 

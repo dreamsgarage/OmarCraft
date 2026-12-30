@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -21,12 +22,12 @@ Panel {
   ipcTarget: "omarcraft.productivity"
   manageIpc: false
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
-  readonly property color accent: Color.accent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  readonly property color accent: Commons.Color.accent
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property bool darkBackground: Qt.color(String(Color.popups.background)).hslLightness < 0.5
+  readonly property bool darkBackground: Qt.color(String(Commons.Color.popups.background)).hslLightness < 0.5
   readonly property string pluginDir: Model.urlToPath(Qt.resolvedUrl("."))
   readonly property string scriptPath: pluginDir + "/bin/omarcraft"
   // The rocket (Nerd Font md-rocket_launch), the mark the user chose from captures of the real bar.

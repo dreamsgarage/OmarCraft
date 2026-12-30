@@ -1760,6 +1760,11 @@ expect_true "0.5.9: no Launch instead button any more" "! grep -q 'Launch instea
 expect_true "0.5.9: a row with an update gets its mark" "grep -q 'updateReady: Model.badgeIsUpdate(modelData)' '$ROOT/Panel.qml'"
 expect_true "0.5.9: and shows its caption in the urgent colour" "grep -q 'subtextColor:.*updateReady ? urgent' '$ROOT/AppRow.qml'"
 
+# --- 0.7.5: the theme's colours by their full name -------------------------------------------------------
+# Qt 6.12 has a QtQuick type named Color, which hides the one of qs.Commons: a bare Color.accent is undefined.
+expect_eq "0.7.5: no QML file asks for the theme's colours by the short name" \
+  "$(grep -nE '(^|[^.A-Za-z0-9_])Color\.[a-z]' "$ROOT"/*.qml | sed 's|.*/||')" ""
+
 echo
 echo "$passed passed, $failed failed"
 (( failed == 0 ))
