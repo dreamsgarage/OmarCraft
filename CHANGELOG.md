@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.4 — 2026-12-30
+
+Words only: the plugin's description says what the apps do.
+
+- The marketplace's search reads the description, and the old one named the apps without saying what they are
+  for: a search for *office*, *spreadsheet*, *presentation*, *pdf*, *video* or *design* did not find OmarCraft.
+  The new one names those uses.
+- No change to the panel or to what OmarCraft does.
+
 ## 0.7.3 — 2026-12-29
 
 The marketplace's review of 0.7.2 found one gap in quiet updates, closed here
